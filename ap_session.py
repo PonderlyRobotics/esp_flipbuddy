@@ -59,20 +59,18 @@ async def _portal(ap):
 
     np_vcc, adc_vin = configure_board_hw()
     np_obj = neopixel.NeoPixel(Pin(NP_DATA_PIN), NUM_LEDS)
-    from rgb import (
-        ENABLE_SOFTAP_INDICATOR,
-        SOFTAP_LED_COLOR,
-        set_cutout_triad_static,
-    )
-
-    if ENABLE_SOFTAP_INDICATOR:
-        np_vcc.on()
-        set_cutout_triad_static(np_obj, "back_cutout", SOFTAP_LED_COLOR)
-    else:
-        np_vcc.off()
+    from rgb import ENABLE_SOFTAP_INDICATOR, show_softap_indicator
 
     config = Config()
     tracker = Tracker(np_obj)
+    from models import softap_paint_orientation
+
+    orientation = softap_paint_orientation(tracker)
+    if ENABLE_SOFTAP_INDICATOR and orientation:
+        np_vcc.on()
+        show_softap_indicator(np_obj, orientation)
+    else:
+        np_vcc.off()
     fsm = ApModeFSM(
         config,
         tracker,

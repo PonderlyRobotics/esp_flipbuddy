@@ -2,6 +2,12 @@
 
 Versions follow `pyproject.toml` and the GitHub Release tags (firmware / source tree).
 
+## Unreleased (draft, not a tag)
+
+Open-source images no longer download firmware. See [RELEASE_NOTES_v0.2.4_DRAFT.md](./RELEASE_NOTES_v0.2.4_DRAFT.md).
+
+Cubes already flashed with **0.2.3** still contain the old update function until you USB-flash the next image. flipbuddy.app does not offer that cube a package.
+
 ## 0.2.3 (2026-10-30)
 
 Super Mini freeze on the same claim pairing + dual-OTA table as **0.2.2**. Flash **`esp32_s3_flipbuddy_0.2.3-ota.bin`**. See [RELEASE_NOTES_v0.2.3.md](./RELEASE_NOTES_v0.2.3.md). `off_check.py` is frozen and `just fast-track` copies it with `main.py` and `settings.py`.

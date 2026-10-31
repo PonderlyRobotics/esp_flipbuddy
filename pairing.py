@@ -232,6 +232,9 @@ def _ota_url_or_skip(blob, tracker_obj):
     return addr, None
 
 
+OTA_SUPERSEDED_VERSIONS = ("0.2.3",)
+
+
 def ota_should_install(tracker_obj, config=None, remote=None, now=None):
     """Return (ota_url, None) or (None, skip_reason). Prefers settings.ota_address."""
     if pairing_identify_on(config):
@@ -247,6 +250,8 @@ def ota_should_install(tracker_obj, config=None, remote=None, now=None):
     if skip:
         return None, skip
     ver = str(blob.get("ota_version") or "")
+    if ver in OTA_SUPERSEDED_VERSIONS:
+        return None, "superseded by this image"
     try:
         applied = str((tracker_obj.running or {}).get("ota_applied_version") or "")
     except Exception:

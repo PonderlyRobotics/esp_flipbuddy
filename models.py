@@ -5,6 +5,7 @@ import ujson as json
 import utime as time
 from esp32 import NVS
 from rgb import FaceLEDNeoPixel
+from settings import FACES, SOFTAP_CUTOUT, USB_CUTOUT
 from util import str_to_epoch, suppress, time_iso
 
 
@@ -96,6 +97,138 @@ class FileSystem:
         if isinstance(obj, list):
             return [self.deepcopy(i) for i in obj]
         return obj
+
+
+EIGHT = (
+    "top",
+    "bottom",
+    "left",
+    "right",
+    "front",
+    "back",
+    "front_cutout",
+    "back_cutout",
+)
+SOFTAP_ORIENTATIONS = ("front_cutout", "back_cutout")
+
+
+def _json_bool(value):
+    return value is True or value is False
+
+
+def map_is_authoritative(faces):
+    """True only when both role keys are JSON booleans on each of the eight orientations, once."""
+    if not isinstance(faces, list) or len(faces) != 8:
+        return False
+    seen = []
+    for face in faces:
+        if not isinstance(face, dict):
+            return False
+        orientation = face.get("orientation")
+        if orientation not in EIGHT or orientation in seen:
+            return False
+        seen.append(orientation)
+        if "softap_face" not in face or not _json_bool(face["softap_face"]):
+            return False
+        if "stop_face" not in face or not _json_bool(face["stop_face"]):
+            return False
+    return True
+
+
+def settings_face_roles_on(remote_config):
+    settings = remote_config.get("settings") if isinstance(remote_config, dict) else None
+    if not isinstance(settings, dict):
+        return False
+    return settings.get("face_roles") is True
+
+
+def normalize_face_roles(running):
+    """Absent authority loads false. Do not treat a missing key as explicit false roles."""
+    if not isinstance(running, dict):
+        return
+    roles = running.get("face_roles")
+    if not isinstance(roles, dict) or "softap_authoritative" not in roles:
+        running["face_roles"] = {"softap_authoritative": False}
+        return
+    if roles.get("softap_authoritative") is not True:
+        roles["softap_authoritative"] = False
+
+
+def softap_authoritative(tracker):
+    try:
+        roles = tracker.running.get("face_roles") or {}
+    except Exception:
+        return False
+    return isinstance(roles, dict) and roles.get("softap_authoritative") is True
+
+
+def face_is_stop(face, tracker=None):
+    """USB cutout stays Stop until the map is authoritative."""
+    if face is None:
+        return False
+    if softap_authoritative(tracker):
+        return getattr(face, "stop_face", None) is True
+    if getattr(face, "orientation", None) == USB_CUTOUT:
+        return True
+    return bool(getattr(face, "stop_face", False))
+
+
+def face_is_softap(face, tracker=None):
+    """Claimed portal role. Both cutouts true is not a portal. Missing authority keeps the compiled cutout."""
+    if face is None:
+        return False
+    orientation = getattr(face, "orientation", None)
+    if softap_authoritative(tracker):
+        if orientation not in SOFTAP_ORIENTATIONS:
+            return False
+        if getattr(face, "softap_face", None) is not True:
+            return False
+        other = "front_cutout" if orientation == "back_cutout" else "back_cutout"
+        other_face = getattr(tracker, other, None)
+        if other_face is not None and getattr(other_face, "softap_face", None) is True:
+            return False
+        return True
+    return orientation == SOFTAP_CUTOUT
+
+
+def softap_paint_orientation(tracker):
+    """Selected cutout, or the compiled back cutout when the map is not authoritative."""
+    if not softap_authoritative(tracker):
+        return SOFTAP_CUTOUT
+    winners = []
+    for name in SOFTAP_ORIENTATIONS:
+        face = getattr(tracker, name, None)
+        if face is not None and getattr(face, "softap_face", None) is True:
+            winners.append(name)
+    if len(winners) == 1:
+        return winners[0]
+    return None
+
+
+def _paint_face_from_cloud(face_obj, face, authoritative):
+    face_obj.activity_name = face["activity"]
+    face_obj.activity_id = face["id"]
+    if face.get("color"):
+        face_obj.led_color = face["color"]
+    face_obj.stop_face = face["stop_face"]
+    if authoritative:
+        face_obj.softap_face = face["softap_face"]
+    else:
+        face_obj.softap_face = None
+
+
+def indicator_orientations(tracker):
+    """Pickup blink: six flat faces plus cutouts that have an activity and are not SoftAP."""
+    names = list(FACES) + [USB_CUTOUT, SOFTAP_CUTOUT]
+    chosen = []
+    for name in names:
+        face = getattr(tracker, name, None)
+        if face is None or not getattr(face, "activity_id", ""):
+            continue
+        if face_is_softap(face, tracker):
+            continue
+        chosen.append(name)
+    return chosen
 
 
 class Transition:
@@ -259,6 +392,7 @@ class Face:
         np_obj,
         activity_id,
         stop_face,
+        softap_face=None,
     ) -> None:
         self.orientation = orientation
         self.activity_name = activity_name
@@ -266,6 +400,7 @@ class Face:
         self.led_pin = led_pin
         self.led_color = led_color
         self.stop_face = stop_face
+        self.softap_face = softap_face
         self.tracking = False
         self.started = ""
         self.finished = ""
@@ -290,7 +425,7 @@ class Face:
 
     def to_dict(self):
         """Convert Face instance to a dictionary."""
-        return {
+        payload = {
             "orientation": self.orientation,
             "activity_name": self.activity_name,
             "activity_id": self.activity_id,
@@ -302,6 +437,9 @@ class Face:
             "finished": self.finished,
             "last_checked": self.last_checked,
         }
+        if self.softap_face is True or self.softap_face is False:
+            payload["softap_face"] = self.softap_face
+        return payload
 
     @classmethod
     def from_dict(cls, data, led_class, np_obj):
@@ -320,6 +458,11 @@ class Face:
         instance.started = data.get("started", "")
         instance.finished = data.get("finished", "")
         instance.last_checked = data.get("last_checked", "")
+        raw_softap = data.get("softap_face", None)
+        if "softap_face" in data and (raw_softap is True or raw_softap is False):
+            instance.softap_face = raw_softap
+        else:
+            instance.softap_face = None
         return instance
 
 
@@ -333,6 +476,7 @@ class Tracker(FileSystem):
         "hash_type": "sha256",
         "hash_digest": "",
         "active_face": "",
+        "face_roles": {"softap_authoritative": False},
         "last_config_uploaded": "",
         "last_config_upload_result": "",
         # Empty activity map by design — assign faces via free dashboard (or edit source).
@@ -502,6 +646,7 @@ class Tracker(FileSystem):
         self.running["hash_digest"] = self.hash_digest()
         self.running["last_changed"] = time_iso(time.localtime())
         self.active_face = self.running["active_face"]
+        normalize_face_roles(self.running)
         self.parse_faces()
         return self.running
 
@@ -544,16 +689,25 @@ class Tracker(FileSystem):
 
     # This is to make sure we create ACL Anti Corruption Layer
     def apply_remote_config(self, config):
-        for face in config["faces"]:
-            # This is to only apply faces which have remote activity assigned
-            if face["id"] or face["stop_face"]:
-                face_obj = getattr(self, face["orientation"])
-                face_obj.activity_name = face["activity"]
-                face_obj.activity_id = face["id"]
-                face_obj.led_color = (
-                    face["color"] if face["color"] else face_obj.led_color
-                )
-                face_obj.stop_face = face["stop_face"]
+        faces = config.get("faces") if isinstance(config, dict) else None
+        authoritative = settings_face_roles_on(config) and map_is_authoritative(faces)
+        self.running["face_roles"] = {"softap_authoritative": authoritative}
+        if not isinstance(faces, list):
+            return
+        if not authoritative:
+            for orient_name in EIGHT:
+                face_obj = getattr(self, orient_name, None)
+                if face_obj is not None:
+                    face_obj.softap_face = None
+        for face in faces:
+            if not isinstance(face, dict):
+                continue
+            orientation = face.get("orientation")
+            face_obj = getattr(self, orientation, None) if orientation else None
+            if face_obj is None:
+                continue
+            if authoritative or face.get("id") or face.get("stop_face"):
+                _paint_face_from_cloud(face_obj, face, authoritative)
 
     async def stop_all(self):
         for face in self.running["faces"]:

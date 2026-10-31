@@ -1,4 +1,4 @@
-"""Host tests for pairing helpers (v0.2.3)."""
+"""Host tests for pairing helpers (v0.2.4-roles)."""
 
 import importlib.util
 import json
@@ -15,7 +15,7 @@ from settings import IDENTIFY_GREEN, OTA_APP_MAX
 
 
 def test_firmware_version():
-    assert pairing.FIRMWARE_VERSION == "0.2.3"
+    assert pairing.FIRMWARE_VERSION == "0.2.4-roles"
 
 
 def test_claim_url_default_is_production_v1():
@@ -242,7 +242,10 @@ def test_main_does_not_import_pairing_at_module_level():
         assert code != "import pairing" and not code.startswith("import pairing,"), (
             f"module-level pairing import:{i}:{code}"
         )
-    assert "from pairing import ota_should_install" in src
+    assert "OTA skipped: open-source image" in src
+    body = src.split("async def ota_weekly_check", 1)[1].split("async def ", 1)[0]
+    assert "set_boot" not in body
+    assert "async_http_get" not in body
     assert "from pairing import pairing_identify_on" in src
 
 

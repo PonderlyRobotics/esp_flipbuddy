@@ -41,7 +41,7 @@ from credentials import (
 from models import BaseFSM, Transition
 from network_helper import start_softap
 import rgb
-from rgb import SOFTAP_LED_COLOR, set_cutout_triad_static
+from rgb import show_softap_indicator
 from settings import (
     AP_IP,
     AP_SSID,
@@ -353,8 +353,14 @@ class ApModeFSM(BaseFSM):
         if self.np_vcc is not None:
             with suppress(Exception):
                 self.np_vcc.on()
-        if self.np_obj is not None:
-            set_cutout_triad_static(self.np_obj, "back_cutout", SOFTAP_LED_COLOR)
+        if self.np_obj is None:
+            return
+        from models import softap_paint_orientation
+
+        orientation = softap_paint_orientation(self.tracker)
+        if not orientation:
+            return
+        show_softap_indicator(self.np_obj, orientation)
 
     def shutdown(self):
         if self.ap is not None:

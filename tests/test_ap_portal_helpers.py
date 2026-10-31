@@ -96,7 +96,7 @@ def test_unlocked_html_has_forget_account():
     assert "Forget FlipBuddy account" in html
 
 
-def test_show_softap_leds_lights_back_cutout_yellow():
+def test_show_softap_leds_lights_selected_cutout_triad():
     class NP:
         def __init__(self):
             self.n = 6
@@ -111,18 +111,30 @@ def test_show_softap_leds_lights_back_cutout_yellow():
         def write(self):
             pass
 
-    np = NP()
-    fsm = ap_mode.ApModeFSM(config=MagicMock(), tracker=MagicMock(), np_obj=np)
-    fsm.show_softap_leds()
-    from rgb import pinout
+    from types import SimpleNamespace
 
-    on = {pinout["left"]["led"], pinout["back"]["led"], pinout["bottom"]["led"]}
+    from rgb import TRIAD_FACES, pinout
+
+    tracker = SimpleNamespace(
+        running={"face_roles": {"softap_authoritative": True}},
+        front_cutout=SimpleNamespace(softap_face=True),
+        back_cutout=SimpleNamespace(softap_face=False),
+    )
+    np = NP()
+    fsm = ap_mode.ApModeFSM(config=MagicMock(), tracker=tracker, np_obj=np)
+    fsm.show_softap_leds()
+    on = {pinout[name]["led"] for name in TRIAD_FACES["front_cutout"]}
+    back = {pinout[name]["led"] for name in TRIAD_FACES["back_cutout"]}
+    lit = set()
     for i in range(6):
         color = np[i]
-        if i in on:
+        if color != (0, 0, 0):
             assert color[0] > 0 and color[1] > 0 and color[2] == 0
+            lit.add(i)
         else:
             assert color == (0, 0, 0)
+    assert lit == on
+    assert lit != back
 
 
 def test_show_softap_leds_skipped_when_indicator_disabled():

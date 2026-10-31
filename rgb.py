@@ -35,6 +35,13 @@ def _hex_to_np_rgb(hex_code, intensity_level=DEFAULT_INTENSITY_LEVEL):
     return _scale(r), _scale(g), _scale(b)
 
 
+def show_softap_indicator(np_obj, orientation):
+    """Yellow triad for a cutout SoftAP face. Flat orientations are refused."""
+    if orientation not in ("front_cutout", "back_cutout"):
+        return
+    set_cutout_triad_static(np_obj, orientation, SOFTAP_LED_COLOR)
+
+
 def set_cutout_triad_static(np_obj, view, hex_code=None):
     """Light a cutout triad solid (no blink). Other pixels off.
 

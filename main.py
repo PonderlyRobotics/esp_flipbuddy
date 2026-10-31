@@ -90,7 +90,17 @@ from machine import (
     wake_reason,
 )
 from off_check import coerce_check_s, mpu_motion, sleep_seconds
-from models import BaseFSM, Config, Tracker, Transition, to_serializable
+from models import (
+    BaseFSM,
+    Config,
+    Tracker,
+    Transition,
+    face_is_softap,
+    face_is_stop,
+    indicator_orientations,
+    softap_authoritative,
+    to_serializable,
+)
 from mpu6050 import cube_face_upward, sample_face_accel, sensor_init
 from network_helper import (
     async_do_connect,
@@ -100,7 +110,7 @@ from network_helper import (
 )
 import network_helper
 from ntptime import settime as ntp_settime
-from rgb import blink_tracking_off, dim_strip, set_all_pixels
+from rgb import blink_tracking_off, dim_strip, set_all_pixels, show_softap_indicator
 from settings import (
     CPU_FREQ_HZ,
     DEBUG,
@@ -472,15 +482,6 @@ def clear_ap_cooldown():
         pass
 
 
-def face_is_stop(face):
-    """USB-C cutout is always stop; cloud stop_face still counts on other faces."""
-    if face is None:
-        return False
-    if getattr(face, "orientation", None) == USB_CUTOUT:
-        return True
-    return bool(getattr(face, "stop_face", False))
-
-
 def request_ap_soft_reset_handoff():
     """Soft-reset into early SoftAP gate (clean heap). Does not return on success."""
     rtc_mem.memory(_AP_BOOT_MARK)
@@ -676,332 +677,14 @@ async def prepare_for_deep_sleep(
         deepsleep(sleep_ms)
 
 
-def _ota_settings(remote, config):
-    """Prefer the live GET body. Frozen models.py drops ota_address."""
-    blob = {}
-    try:
-        if config is not None:
-            blob.update(((config.running or {}).get("settings") or {}))
-    except Exception:
-        pass
-    try:
-        if isinstance(remote, dict):
-            blob.update((remote.get("settings") or {}))
-    except Exception:
-        pass
-    return blob
-
-
-def _ota_addr_ok(addr):
-    if not str(addr or "").startswith("https://"):
-        return False
-    host = addr[8:].split("/")[0].split(":")[0].lower()
-    return host == "api.flipbuddy.app"
-
-
-def ota_header_is_app(head):
-    """App image for this chip. A foreign chip or a merged USB image is refused."""
-    try:
-        from pairing import ota_header_for_this_chip
-
-        return ota_header_for_this_chip(head, OTA_CHIP_ID)
-    except (ImportError, AttributeError):
-        if not head or len(head) < 14:
-            return False
-        if head[0] != 0xE9 or head[1] < 5:
-            return False
-        return (head[12] | (head[13] << 8)) == OTA_CHIP_ID
-
-
-async def _ota_hold_leds(tracker_obj):
-    """Solid all LEDs during OTA. Blink tasks steal CPU from the TLS download."""
-    pix = getattr(tracker_obj, "np_obj", None) or globals().get("np_obj")
-    try:
-        faces = (tracker_obj.running or {}).get("faces") or []
-    except Exception:
-        faces = []
-    for face in faces:
-        led = getattr(face, "led", None)
-        if not led:
-            continue
-        led._stop = True
-        task = getattr(led, "task", None)
-        if task:
-            try:
-                task.cancel()
-            except Exception:
-                pass
-            led.task = None
-    set_all_pixels(pix, OTA_HOLD_COLOR)
-    await asyncio.sleep_ms(0)
-    set_all_pixels(pix, OTA_HOLD_COLOR)
-
-
-def _ota_target_partition():
-    """Next OTA app slot, or (None, 0, '') on factory-only images."""
-    try:
-        import esp32
-
-        running = esp32.Partition(esp32.Partition.RUNNING)
-        nxt = running.get_next_update()
-        _typ, _sub, _addr, size, label, _enc = nxt.info()
-        if label in ("ota_0", "ota_1") and size > 65536:
-            return nxt, size, label
-    except Exception as e:
-        print("OTA no update slot:", e)
-    return None, 0, ""
-
-
-async def _ota_stream_sha256(url, headers, timeout=120, part=None, part_size=0):
-    """HTTPS GET body to sha256. If part is set, write 4K blocks into that OTA slot."""
-    import uhashlib
-
-    if not url.startswith("https://"):
-        print("OTA refuse non-https download")
-        return None
-    rest = url[8:]
-    if "/" in rest:
-        host, path = rest.split("/", 1)
-        path = "/" + path
-    else:
-        host, path = rest, "/"
-    port = 443
-    if ":" in host:
-        host, port_s = host.split(":", 1)
-        port = int(port_s)
-    print("OTA GET", host, path)
-    reader, writer = await asyncio.wait_for(
-        asyncio.open_connection(host, port, ssl=True, server_hostname=host),
-        timeout,
-    )
-    req = (
-        "GET %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\nAccept-Encoding: identity\r\n"
-        % (
-            path,
-            host,
-        )
-    )
-    if headers:
-        for k, v in headers.items():
-            req += "%s: %s\r\n" % (k, v)
-    req += "\r\n"
-    writer.write(req.encode())
-    await writer.drain()
-    status = ""
-    length = -1
-    chunked = False
-    while True:
-        line = await asyncio.wait_for(reader.readline(), timeout)
-        if not line or line == b"\r\n":
-            break
-        if not status:
-            status = line.decode()
-        low = line.lower()
-        if low.startswith(b"content-length:"):
-            length = int(line.split(b":", 1)[1].strip())
-        if b"chunked" in low and low.startswith(b"transfer-encoding:"):
-            chunked = True
-    print("OTA download status:", status.strip(), "len", length, "chunked", chunked)
-    if " 200 " not in (" " + status):
-        writer.close()
-        await writer.wait_closed()
-        return None
-    if length > OTA_APP_MAX:
-        print(
-            "OTA refuse: %s bytes > app max %s (merged USB image?). Need *-ota-app.bin"
-            % (length, OTA_APP_MAX)
-        )
-        writer.close()
-        await writer.wait_closed()
-        return None
-    digest = uhashlib.sha256()
-    n = 0
-    blk = 0
-    acc = b""
-    BS = 4096
-    header_ok = None
-
-    def _flush(buf, last=False):
-        nonlocal blk
-        if part is None or not buf or header_ok is False:
-            return
-        if last and len(buf) < BS:
-            buf = buf + (b"\xff" * (BS - len(buf)))
-        part.writeblocks(blk, buf)
-        blk += 1
-
-    def _ingest(data):
-        nonlocal acc, n, header_ok
-        if n < 0 or not data:
-            return
-        digest.update(data)
-        n += len(data)
-        acc += data
-        if header_ok is None and len(acc) >= 14:
-            header_ok = ota_header_is_app(acc)
-            if not header_ok:
-                print(
-                    "OTA refuse: not an app image for this chip. Need this product's *-ota-app.bin."
-                )
-                n = -1
-                acc = b""
-                return
-        while n >= 0 and len(acc) >= BS:
-            if part_size and (blk + 1) * BS > part_size:
-                print("OTA image larger than slot")
-                n = -1
-                acc = b""
-                return
-            _flush(acc[:BS])
-            acc = acc[BS:]
-
-    async def _readexact(need):
-        buf = b""
-        while len(buf) < need:
-            part = await asyncio.wait_for(reader.read(need - len(buf)), timeout)
-            if not part:
-                break
-            buf += part
-            wdt_feed()
-        return buf
-
-    if chunked:
-        while True:
-            size_line = await asyncio.wait_for(reader.readline(), timeout)
-            if not size_line:
-                break
-            size_s = size_line.strip().split(b";", 1)[0]
-            if not size_s:
-                continue
-            size = int(size_s, 16)
-            if size == 0:
-                await asyncio.wait_for(reader.readline(), timeout)
-                break
-            data = await _readexact(size)
-            _ingest(data)
-            if n < 0:
-                break
-            await asyncio.wait_for(reader.readline(), timeout)
-            wdt_feed()
-    elif length > 0:
-        remain = length
-        while remain > 0 and n >= 0:
-            piece = await asyncio.wait_for(reader.read(min(4096, remain)), timeout)
-            if not piece:
-                break
-            remain -= len(piece)
-            _ingest(piece)
-            wdt_feed()
-    else:
-        while n >= 0:
-            chunk = await asyncio.wait_for(reader.read(4096), timeout)
-            if not chunk:
-                break
-            _ingest(chunk)
-            wdt_feed()
-    if n > 0 and acc:
-        if part_size and (blk + 1) * BS > part_size:
-            print("OTA image larger than slot")
-            n = -1
-        else:
-            _flush(acc, last=True)
-    writer.close()
-    await writer.wait_closed()
-    hx = ""
-    try:
-        hx = "".join("%02x" % b for b in digest.digest())
-    except Exception:
-        hx = ""
-    print("OTA hashed", n, "bytes", hx[:16])
-    if n < 0:
-        return None
-    if length > 0 and n != length:
-        print("OTA length mismatch want", length, "got", n)
-        return None
-    return n, hx
-
-
-def _ota_stamp_check(tracker_obj):
-    try:
-        tracker_obj.running["last_ota_check"] = time.time()
-        tracker_obj.apply(tracker_obj.running)
-        tracker_obj.save()
-    except Exception:
-        pass
-
-
 async def ota_weekly_check(tracker_obj, config=None, remote=None):
-    """Fetch firmware when the OTA interval has elapsed."""
-    from pairing import ota_should_install
+    """Open-source images do not download firmware.
 
-    addr, skip = ota_should_install(tracker_obj, config, remote=remote)
-    if skip == "ota interval arm":
-        _ota_stamp_check(tracker_obj)
-        print("OTA skipped: ota interval arm")
-        return False
-    if not addr:
-        print("OTA skipped:", skip or "no ota_address")
-        return False
-    _ota_stamp_check(tracker_obj)
-    print("OTA fetching", addr)
-    settings = _ota_settings(remote, config)
-    ver = str(settings.get("ota_version") or "")
-    try:
-        scheduler_wd.deinit()
-        scheduler_wd.init(period=60000, mode=Timer.PERIODIC, callback=wdt_chk)
-        manifest_body = await async_http_get(addr, headers=HEADERS)
-        if not manifest_body:
-            print("OTA manifest failed")
-            return False
-        import ujson as json
-
-        manifest = json.loads(manifest_body)
-        kind = str(manifest.get("kind") or settings.get("ota_kind") or "")
-        version = str(manifest.get("version") or ver)
-        expect_sha = str(manifest.get("sha256") or "")
-        print("OTA manifest kind=%s version=%s" % (kind, version))
-        if kind == "bin":
-            await _ota_hold_leds(tracker_obj)
-            sep = "&" if "?" in addr else "?"
-            dl = addr + sep + "download=1"
-            slot, psz, lab = _ota_target_partition()
-            got = await _ota_stream_sha256(
-                dl, HEADERS, timeout=180, part=slot, part_size=psz
-            )
-            if not got:
-                print("OTA bin download failed")
-                return False
-            n, hx = got
-            if expect_sha and hx and hx != expect_sha:
-                print("OTA sha256 mismatch want", expect_sha[:16], "got", hx[:16])
-                return False
-            if slot is None:
-                print(
-                    "OTA bin ok (%s bytes). This image has no ota_1 slot; USB esptool to apply."
-                    % n
-                )
-                return False
-            else:
-                print("OTA wrote", n, "bytes to", lab)
-                try:
-                    slot.set_boot()
-                except Exception as e:
-                    print("OTA set_boot failed:", e)
-                    print("OTA need *-ota-app.bin (app slot), not merged USB *-ota.bin")
-                    return False
-                print("OTA set_boot", lab, "- reboot")
-                tracker_obj.running["ota_applied_version"] = version
-                tracker_obj.running["last_ota_check"] = time.time()
-                tracker_obj.apply(tracker_obj.running)
-                tracker_obj.save()
-                await asyncio.sleep(1)
-                reset()
-                return True
-        print("OTA kind %s not applied on frozen main.py-only image" % kind)
-        return False
-    except Exception as e:
-        print("OTA check failed:", e)
-        return False
+    Assembled cubes flashed by Ponderly keep signed updates.
+    This image stays on the USB flash you installed.
+    """
+    print("OTA skipped: open-source image")
+    return False
 
 
 async def pairing_identify_blink_once(np_obj, np_vcc=None):
@@ -1255,6 +938,7 @@ class ActiveFSM(BaseFSM):
     S_STOP_TRACKING = "STOP_TRACKING"
     S_TRACKING_OFF = "TRACKING_OFF"
     S_UPLOAD_NEEDED = "UPLOAD_NEEDED"
+    S_SOFTAP_HOLD = "SOFTAP_HOLD"
 
     def __init__(self, config, tracker, np_obj, adc_vin, np_vcc):
         self.config = config
@@ -1277,6 +961,7 @@ class ActiveFSM(BaseFSM):
         )
         self.need_upload = False
         self.ap_mode = False
+        self.softap_hold = False
 
         self.rules = {
             self.S_FACE_INDICATOR: [
@@ -1307,21 +992,24 @@ class ActiveFSM(BaseFSM):
                 ),
                 Transition(
                     self.S_AP_MODE,
-                    lambda: (
-                        SOFTAP_CAPTIVE_PORTAL_ENABLED
-                        and self.config.running["settings"].get(
-                            "ap_mode_enabled", False
-                        )
-                        and not self.config.running["settings"].get(
-                            "pairing_identify", False
-                        )
-                        and self.face_obj
-                        and self.face_obj.orientation == SOFTAP_CUTOUT
-                        and not is_ap_cooldown()
-                    ),
+                    lambda: self._portal_wanted(),
                     lambda: self.start_ap_mode(),
                 ),
-                Transition(self.S_STOP_FACE_CHECK, lambda: True, lambda: None),
+                Transition(
+                    self.S_SOFTAP_HOLD,
+                    lambda: self._softap_hold(),
+                    lambda: self.mark_softap_hold(),
+                ),
+                Transition(
+                    self.S_STOP_FACE_CHECK,
+                    lambda: True,
+                    lambda: self.release_softap_cooldown(),
+                ),
+            ],
+            self.S_SOFTAP_HOLD: [
+                Transition(
+                    self.S_UPLOAD_NEEDED, lambda: True, lambda: self.decide_upload()
+                ),
             ],
             # soft_reset does not return; if it fails, still evaluate upload (USB often present).
             self.S_AP_MODE: [
@@ -1367,10 +1055,36 @@ class ActiveFSM(BaseFSM):
             self.S_UPLOAD_NEEDED: [],
         }
 
+    def _portal_wanted(self):
+        settings = self.config.running["settings"]
+        return bool(
+            SOFTAP_CAPTIVE_PORTAL_ENABLED
+            and settings.get("ap_mode_enabled", False)
+            and not settings.get("pairing_identify", False)
+            and self.face_obj
+            and face_is_softap(self.face_obj, self.tracker)
+            and not is_ap_cooldown()
+        )
+
+    def _softap_hold(self):
+        return bool(
+            self.face_obj
+            and face_is_softap(self.face_obj, self.tracker)
+            and not self._portal_wanted()
+        )
+
+    def mark_softap_hold(self):
+        """SoftAP role owns this boot. Do not start, stop, or write RTC."""
+        self.softap_hold = True
+
+    async def release_softap_cooldown(self):
+        if not face_is_softap(self.face_obj, self.tracker):
+            clear_ap_cooldown()
+
     def is_stop_face(self):
         wdt_feed()
         dprint(self.face_obj)
-        return face_is_stop(self.face_obj)
+        return face_is_stop(self.face_obj, self.tracker)
 
     def is_tracking_off(self):
         return self.config.running["settings"].get("active", True) is False
@@ -1456,9 +1170,8 @@ class ActiveFSM(BaseFSM):
             radio_task = asyncio.create_task(self._warm_radio())
             self._radio_task = radio_task
         assigned_face = [
-            getattr(self.tracker, f)
-            for f in FACES
-            if getattr(self.tracker, f).activity_id != ""
+            getattr(self.tracker, name)
+            for name in indicator_orientations(self.tracker)
         ]
         ref_face = self.tracker.back_cutout
         if assigned_face:
@@ -1572,10 +1285,13 @@ class ActiveFSM(BaseFSM):
 
     async def _preview_switch(self, face_name):
         """Light one assigned activity RGB; previous off. No errors, no tracking."""
-        if face_name not in FACES:
+        allowed = set(FACES) | {USB_CUTOUT, SOFTAP_CUTOUT}
+        if face_name not in allowed:
             return
         face = getattr(self.tracker, face_name, None)
         if face is None or not face.activity_id:
+            return
+        if face_is_softap(face, self.tracker):
             return
         if self._preview_face is face:
             return
@@ -1685,7 +1401,7 @@ class ActiveFSM(BaseFSM):
         else:
             dprint(f"ActiveFSM → settled face: {self.face_obj.orientation}")
         # Leaving the SoftAP cutout clears AP one-shot cooldown.
-        if not self.face_obj or self.face_obj.orientation != SOFTAP_CUTOUT:
+        if not face_is_softap(self.face_obj, self.tracker):
             clear_ap_cooldown()
         if self.face_obj is None:
             dprint("No such face/activity_name")
@@ -1703,7 +1419,12 @@ class ActiveFSM(BaseFSM):
             ):
                 await self.face_obj.led.error_led(status=True, color_hex="#EC1169")
 
-            if self.face_obj.orientation in ("front_cutout", "back_cutout"):
+            if face_is_softap(self.face_obj, self.tracker):
+                show_softap_indicator(self.np_obj, self.face_obj.orientation)
+            elif (
+                face_is_stop(self.face_obj, self.tracker)
+                and self.face_obj.orientation == USB_CUTOUT
+            ):
                 # Only blink if not already tracking the same face
                 if not (
                     self.face_obj.orientation == self.tracker.active_face
@@ -1723,15 +1444,24 @@ class ActiveFSM(BaseFSM):
 
     async def start_ap_mode(self):
         """SoftAP cutout: finalize open sessions, save, then soft_reset into SoftAP."""
-        dprint("AP mode: finalize open sessions before soft_reset...")
         orient = self.face_obj.orientation if self.face_obj else None
+        dprint(
+            "AP mode:",
+            orient,
+            "authoritative",
+            softap_authoritative(self.tracker),
+        )
         try:
             # Item 1: never soft_reset while activity faces are still tracking.
             await self.tracker.finalize_and_persist(active_orientation=orient)
         except Exception as e:
             dprint("AP mode: finalize failed:", e)
         with suppress(Exception):
-            if self.face_obj and hasattr(self.face_obj, "led"):
+            if (
+                self.face_obj
+                and hasattr(self.face_obj, "led")
+                and not face_is_softap(self.face_obj, self.tracker)
+            ):
                 await self.face_obj.led.inactive()
         with suppress(Exception):
             self.np_vcc.off()
@@ -1821,7 +1551,7 @@ class ActiveFSM(BaseFSM):
         else:
             need_upload = (
                 upload_due
-                or face_is_stop(self.face_obj)
+                or face_is_stop(self.face_obj, self.tracker)
                 or has_log
                 or usb_connected
                 or wake_reason() == PIN_WAKE
@@ -1854,6 +1584,7 @@ class ActiveFSM(BaseFSM):
             "need_upload": self.need_upload,
             "face_obj": self.face_obj,
             "ap_mode": self.ap_mode,
+            "softap_hold": self.softap_hold,
         }
 
 
@@ -1988,11 +1719,16 @@ class UploadFSM(BaseFSM):
 
     async def post_upload(self):
         dprint("Post-upload actions...")
+        # Hold keeps APDON. reset_backoff overwrites that RTC mark.
+        if self.active_result.get("softap_hold"):
+            return
+        face = self.active_result.get("face_obj")
+        if face_is_softap(face, self.tracker):
+            return
         # Only reset backoff on successful upload if we are NOT on a stop face.
         # While on stop face we want the Fibonacci counter to keep accumulating
-        # so sleep times grow (36s → 54s → 90s ... up to 15min).
-        face = self.active_result.get("face_obj")
-        is_stop = face_is_stop(face)
+        # so sleep times grow (36s -> 54s -> 90s ... up to 15min).
+        is_stop = face_is_stop(face, self.tracker)
         if not is_stop:
             base = self.config.running["settings"].get(
                 "orientation_check_frequency", DEFAULT_SLEEP_TIME
