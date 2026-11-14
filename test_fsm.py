@@ -459,17 +459,31 @@ def _patch_settle_hw(wake=None, samples=None, hint_fresh=True):
 
 
 async def test_activefsm_settle_timer_wake_is_single_sample():
+    """Unwatched timer wake drops the first sample and commits the second."""
     cfg = make_fake_config()
     trk = make_fake_tracker()
+    trk.front.activity_id = "act-old"
+    trk.front.activity_name = "Old"
     active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
+    seq = [
+        ((0.0, 1.0, 0.0), "front"),
+        ((0.0, 0.0, 1.0), "front_cutout"),
+    ]
+
+    def _next(*_a, **_k):
+        return seq.pop(0)
+
     with (
-        _patch_settle_hw(
-            wake=0, samples=[((0.0, 1.0, 0.0), "front")], hint_fresh=False
-        ),
+        _patch_settle_hw(wake=0, hint_fresh=False),
+        patch("main._read_mpu_settle", side_effect=_next) as reader,
         patch("main.asyncio.sleep_ms", new_callable=AsyncMock, create=True) as sleep_ms,
     ):
         await active.settle_face()
-    assert active.face_obj is trk.front
+    got = getattr(active.face_obj, "orientation", None)
+    assert reader.call_count == 2 and active.face_obj is trk.front_cutout, (
+        f"reads={reader.call_count} face={got}"
+    )
+    assert face_is_stop(active.face_obj, trk) is True
     sleep_ms.assert_not_called()
 
 
@@ -657,6 +671,81 @@ async def test_tracking_off_motion_skips_wifi_timer_checks_config():
     ):
         await active.decide_upload()
     assert active.need_upload is True
+
+
+def _uploaded_seconds_ago(seconds):
+    from util import time_iso
+
+    return time_iso(real_time.localtime(real_time.time() - seconds))
+
+
+async def test_decide_upload_tracking_on_stop_face_needs_upload():
+    """Tracking on, stop face, battery, recent upload: still need upload."""
+    cfg = make_fake_config()
+    cfg.running["settings"]["upload_frequency"] = 300
+    assert cfg.running["settings"].get("active", True) is True
+    trk = make_fake_tracker()
+    trk.front_cutout.stop_face = True
+    trk.running["last_config_uploaded"] = _uploaded_seconds_ago(5)
+    trk.running["tracking_log"] = {}
+    active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
+    active.face_obj = trk.front_cutout
+    assert face_is_stop(active.face_obj, trk) is True
+    with (
+        patch("main.wake_reason", return_value=0),
+        patch(
+            "main.read_battery_voltage",
+            return_value={"adjusted_voltage_v": 3.7},
+        ),
+    ):
+        await active.decide_upload()
+    assert active.need_upload is True
+
+
+async def test_tracking_off_pending_log_uploads_on_pin_wake():
+    """Tracking off still radios when a real log entry is waiting, even on a bump."""
+    cfg = make_fake_config()
+    cfg.running["settings"]["active"] = False
+    cfg.running["settings"]["upload_frequency"] = 300
+    trk = make_fake_tracker()
+    trk.running["last_config_uploaded"] = _uploaded_seconds_ago(5)
+    trk.running["tracking_log"] = {
+        "front": [
+            "front,act-sleep,2026-08-07T22:51:44Z,2026-08-07T23:00:00Z",
+        ]
+    }
+    assert trk.tracking_log_nonempty() is True
+    active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
+    with (
+        patch("main.wake_reason", return_value=main.PIN_WAKE),
+        patch(
+            "main.read_battery_voltage",
+            return_value={"adjusted_voltage_v": 3.7},
+        ),
+    ):
+        await active.decide_upload()
+    assert active.need_upload is True
+
+
+async def test_tracking_off_empty_log_lists_skip_on_pin_wake():
+    """Empty lists are not a pending log. A bump on battery does not upload."""
+    cfg = make_fake_config()
+    cfg.running["settings"]["active"] = False
+    cfg.running["settings"]["upload_frequency"] = 300
+    trk = make_fake_tracker()
+    trk.running["last_config_uploaded"] = _uploaded_seconds_ago(5)
+    trk.running["tracking_log"] = {"front": [], "back": []}
+    assert trk.tracking_log_nonempty() is False
+    active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
+    with (
+        patch("main.wake_reason", return_value=main.PIN_WAKE),
+        patch(
+            "main.read_battery_voltage",
+            return_value={"adjusted_voltage_v": 3.7},
+        ),
+    ):
+        await active.decide_upload()
+    assert active.need_upload is False
 
 
 def _quiet_indicator_leds(trk):
@@ -1399,6 +1488,27 @@ if __name__ == "__main__":
         _run_test(
             "test_tracking_off_motion_skips_wifi_timer_checks_config",
             test_tracking_off_motion_skips_wifi_timer_checks_config,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_decide_upload_tracking_on_stop_face_needs_upload",
+            test_decide_upload_tracking_on_stop_face_needs_upload,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_tracking_off_pending_log_uploads_on_pin_wake",
+            test_tracking_off_pending_log_uploads_on_pin_wake,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_tracking_off_empty_log_lists_skip_on_pin_wake",
+            test_tracking_off_empty_log_lists_skip_on_pin_wake,
             is_async=True,
         )
     )

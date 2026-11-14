@@ -1313,8 +1313,9 @@ class ActiveFSM(BaseFSM):
     async def settle_face(self):
         """5 Hz MPU preview while watched; commit after 10 s still.
 
-        Unwatched wakes take one sample. Watched wakes (PIN or TIMER on S3)
-        run the preview loop. Tracking / SoftAP / error LEDs wait until FACE_DETECT.
+        Unwatched wakes drop the first sample and commit the second.
+        Watched wakes (PIN or TIMER on S3) run the preview loop.
+        Tracking / SoftAP / error LEDs wait until FACE_DETECT.
         """
         self.np_vcc.on()
         s = sensor_init(
@@ -1331,6 +1332,7 @@ class ActiveFSM(BaseFSM):
         with suppress(Exception):
             s.irq_stop()
         if not self._should_live_preview():
+            _read_mpu_settle(s)
             _accel, face = _read_mpu_settle(s)
             self.face_obj = self._face_from_name(face)
             return
@@ -1543,10 +1545,10 @@ class ActiveFSM(BaseFSM):
         )
         upload_due = last_upload == "" or time_since_upload >= upload_freq
         if self.is_tracking_off():
-            # A bump blinks and does not join Wi-Fi. A pending log radios when
-            # the check is already due, or on USB. Not on every bump.
+            # Pending log or USB radios even on a bump. An empty log on
+            # motion does not. A timer wake radios when the interval is due.
             motion = wake_reason() == PIN_WAKE
-            need_upload = usb_connected or (upload_due and (has_log or not motion))
+            need_upload = has_log or usb_connected or (upload_due and not motion)
             self._set_tracking_off_sleep(motion)
         else:
             need_upload = (

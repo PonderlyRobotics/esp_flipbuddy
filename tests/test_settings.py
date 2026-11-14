@@ -172,7 +172,7 @@ def test_supermini_pin_map():
     assert settings.CPU_FREQ_HZ == 240000000
     assert settings.DEBUG is False
     assert settings.SETTLE_STILL_MS == 10000
-    assert settings.FIRMWARE_VERSION == "0.2.4-roles"
+    assert settings.FIRMWARE_VERSION == "0.2.5-stop"
     assert settings.DEFAULT_INDICATOR_BLINK_DURATION == 4000
     assert settings.LIVE_EVENT_MAX_PER_WAKE == 30
     assert settings.PREVIEW_HTTP_MS == 2000

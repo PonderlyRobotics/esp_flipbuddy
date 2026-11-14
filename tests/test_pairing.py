@@ -1,4 +1,4 @@
-"""Host tests for pairing helpers (v0.2.4-roles)."""
+"""Host tests for pairing helpers (v0.2.5-stop)."""
 
 import importlib.util
 import json
@@ -15,7 +15,7 @@ from settings import IDENTIFY_GREEN, OTA_APP_MAX
 
 
 def test_firmware_version():
-    assert pairing.FIRMWARE_VERSION == "0.2.4-roles"
+    assert pairing.FIRMWARE_VERSION == "0.2.5-stop"
 
 
 def test_claim_url_default_is_production_v1():
