@@ -309,8 +309,18 @@ def test_parse_pair_form_scan_or_typed():
         }
     )
     assert code == "7K4M2Q9H"
-    assert wifi["ssid"] == "HiddenNet"
+    assert wifi["ssid"] == "Scanned"
     assert wifi["hidden"] is True
+    typed_only, typed_wifi = parse_pair_form(
+        {
+            "pairing_code": "7k4m2q9h",
+            "ssid": "",
+            "ssid_typed": "HiddenNet",
+            "password": "secret",
+        }
+    )
+    assert typed_only == "7K4M2Q9H"
+    assert typed_wifi["ssid"] == "HiddenNet"
 
 
 def test_parse_pair_form_accepts_hyphenated_display_code():
@@ -351,6 +361,10 @@ def test_generate_pairing_html_matches_maintenance_portal():
     assert "pw-toggle" in html
     assert 'type="button"' in html
     assert 'aria-label="Show password"' in html
+    assert 'id="nets"' in html
+    assert 'autocomplete="off"' in html
+    assert 'autocomplete="new-password"' in html
+    assert 'id="ssid-typed"' in html
 
 
 def test_generate_pairing_html_flash_and_selected_ssid():

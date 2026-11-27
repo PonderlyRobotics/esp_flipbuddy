@@ -53,7 +53,9 @@ PAIR_SCRIPT = (
     "c.value=a.length>4?a.slice(0,4)+'-'+a.slice(4):a});"
     "var b=document.getElementById('pwbtn'),p=document.getElementById('pw');"
     "if(b&&p)b.onclick=function(){var h=p.type==='password';"
-    "p.type=h?'text':'password';b.textContent=h?'Hide':'Show'}})"
+    "p.type=h?'text':'password';b.textContent=h?'Hide':'Show'};"
+    "var n=document.getElementById('nets'),t=document.getElementById('ssid-typed');"
+    "if(n&&t)n.addEventListener('change',function(){if(n.value)t.value=n.value})})"
     "();</script>"
 )
 
@@ -73,7 +75,9 @@ def generate_pairing_html(ssids, flash="", ssid_value="", hidden=False):
     if ssids:
         scan_block = (
             "<label>Network"
-            '<select name="ssid">' + "".join(options) + "</select></label>"
+            '<select id="nets" name="ssid" autocomplete="off">'
+            + "".join(options)
+            + "</select></label>"
         )
     else:
         scan_block = (
@@ -110,15 +114,17 @@ def generate_pairing_html(ssids, flash="", ssid_value="", hidden=False):
         '<form method="POST" action="/scan" class="form">'
         '<button type="submit" class="secondary">Scan networks</button>'
         "</form>"
-        '<form method="POST" action="/pair" class="form">'
+        '<form method="POST" action="/pair" class="form" autocomplete="off">'
         + scan_block
-        + "<label>Or type SSID"
-        '<input name="ssid_typed" maxlength="32" value="'
+        + "<label>Or type a name that is not in the list"
+        '<input id="ssid-typed" name="ssid_typed" maxlength="32" value="'
         + _esc(ssid_value)
-        + '"></label>'
+        + '" autocomplete="off" autocorrect="off" autocapitalize="none"'
+        ' spellcheck="false"></label>'
         "<label>Password"
         '<span class="pw-wrap">'
-        '<input id="pw" name="password" type="password" maxlength="64">'
+        '<input id="pw" name="password" type="password" maxlength="64"'
+        ' autocomplete="new-password">'
         '<button type="button" class="pw-toggle" id="pwbtn" '
         'aria-label="Show password">Show</button></span></label>'
         '<label class="check"><input type="checkbox" name="hidden" value="1"'
@@ -144,7 +150,9 @@ def parse_pair_form(form):
     code = normalize_pairing_code(form.get("pairing_code") or "")
     if not code:
         raise ValueError("Need the pairing code (XXXX-XXXX) from flipbuddy.app")
-    ssid = (form.get("ssid_typed") or "").strip() or (form.get("ssid") or "").strip()
+    picked = (form.get("ssid") or "").strip()
+    typed = (form.get("ssid_typed") or "").strip()
+    ssid = picked or typed
     if not ssid:
         raise ValueError("Pick or type a Wi-Fi name")
     wifi = {
