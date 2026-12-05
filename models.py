@@ -5,7 +5,7 @@ import ujson as json
 import utime as time
 from esp32 import NVS
 from rgb import FaceLEDNeoPixel
-from settings import FACES, SOFTAP_CUTOUT, USB_CUTOUT
+from settings import FACES, SOFTAP_CUTOUT, USB_CUTOUT, dprint
 from util import str_to_epoch, suppress, time_iso
 
 
@@ -63,7 +63,7 @@ class FileSystem:
             self.nvs.set_blob(self._key, blob)
             self.nvs.commit()  # atomic
         except Exception as e:
-            print(f"WARN: NVS save failed: {e}")
+            dprint(f"WARN: NVS save failed: {e}")
             return None
         else:
             self.startup = self.deepcopy(self.running)
@@ -78,11 +78,11 @@ class FileSystem:
                 loaded = json.loads(blob)
                 self.startup = from_serializable(loaded)
                 self.running = self.deepcopy(self.startup)
-                print(f"INFO: Loaded {self._namespace} from NVS")
+                dprint(f"INFO: Loaded {self._namespace} from NVS")
             else:
                 self.startup = self.deepcopy(self.running)
         except OSError as e:
-            print(f"WARN: NVS load failed ({e}), using defaults")
+            dprint(f"WARN: NVS load failed ({e}), using defaults")
             self.startup = self.deepcopy(self.running)
         return self.startup
 
@@ -251,7 +251,7 @@ class BaseFSM:
             transitions = self.rules.get(self.state, [])
             if not transitions:
                 break
-            print(f"[FSM:{self.__class__.__name__}] State: {self.state}")
+            dprint(f"[FSM:{self.__class__.__name__}] State: {self.state}")
             for transition in transitions:
                 if not await self._evaluate(transition.condition):
                     continue
@@ -260,7 +260,7 @@ class BaseFSM:
                     await result
                 old_state = self.state
                 self.state = transition.next_state
-                print(f"   → {self.state}  (from {old_state})")
+                dprint(f"   → {self.state}  (from {old_state})")
                 break
             else:
                 break
@@ -312,7 +312,7 @@ class Config(FileSystem):
         stored_hash = (self.startup or {}).get("hash_digest")
         self.apply(self.startup)
         if stored_hash and self.running.get("hash_digest") != stored_hash:
-            print(
+            dprint(
                 "WARN: Config hash mismatch on load (possible NVS corruption) - resetting"
             )
             self.running = self.deepcopy(self.default)
@@ -359,6 +359,10 @@ class Config(FileSystem):
                         "ota_kind": config["settings"].get("ota_kind") or "",
                     }
                 )
+                from util import apply_stored_cap
+
+                if apply_stored_cap is not None:
+                    apply_stored_cap(running_settings, config["settings"])
 
             if config.get("device"):
                 running_device.update(
@@ -377,7 +381,7 @@ class Config(FileSystem):
                     }
                 )
         except:
-            print(f"----> {config}")
+            dprint(f"----> {config}")
             raise
 
 
@@ -616,7 +620,7 @@ class Tracker(FileSystem):
         if stored_hash and self.running.get("hash_digest") != stored_hash:
             # Never wipe open sessions / tracking_log to factory defaults.
             # Recompute hash from loaded assignment fields and keep runtime state.
-            print(
+            dprint(
                 "WARN: Tracker hash mismatch on load - repairing hash, "
                 "preserving tracking_log and open sessions"
             )
@@ -735,19 +739,19 @@ class Tracker(FileSystem):
                     should_log = True
             if should_log:
                 self.tracking_log(face)
-        print("stopping: " + str(face))
+        dprint("stopping: " + str(face))
         await face.led.inactive()
 
     async def start_tracking(self, face):
         if face.orientation != self.active_face and self.active_face != "":
-            print(
+            dprint(
                 f"\t--------- Flipped {self.active_face} -> {face.orientation} ----------"
             )
             previous_face = getattr(self, self.active_face)
             self.previous_face = previous_face.orientation
             await self.stop_tracking(previous_face)
         self.set_active_face(face.orientation)
-        print("init: " + str(face))
+        dprint("init: " + str(face))
         # face.led.active()
         face.last_checked = time_iso(time.localtime())
         if face.tracking:
@@ -786,7 +790,7 @@ class Tracker(FileSystem):
             duration = self._face_duration_seconds(face)
             # Future start (clock was wrong when session opened) or unusable start.
             if duration is None or duration < -120:
-                print(
+                dprint(
                     "WARN: open session on",
                     face.orientation,
                     "has invalid started; force-closing into tracking_log",
@@ -798,7 +802,7 @@ class Tracker(FileSystem):
                 changed = True
             else:
                 # Resume open session across power-loss / deep sleep.
-                print(
+                dprint(
                     "INFO: resuming open session on",
                     face.orientation,
                     "started",

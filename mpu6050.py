@@ -12,6 +12,7 @@ from math import acos, asin, atan2, degrees, radians, sin, sqrt
 
 from machine import I2C, Pin
 from micropython import const
+from settings import dprint
 from ustruct import unpack
 from utime import sleep_ms
 
@@ -267,14 +268,14 @@ class MPU6050:
         self.sample = sample
         self.sum = self.sum2 = [0, 0, 0, 0, 0, 0]
         self.irq_start(self.mean_stddev)
-        print("Calibrating", end="")
+        dprint("Calibrating", end="")
         while self._sample < self.sample:
-            print(".", end="")
+            dprint(".", end="")
             sleep_ms(800)
-        print()
-        print("Calibration completed")
-        print("    Mean:", self.mean)
-        print("    StdDev:", self.stddev)
+        dprint()
+        dprint("Calibration completed")
+        dprint("    Mean:", self.mean)
+        dprint("    StdDev:", self.stddev)
 
     def mean_stddev(self, _irq=None):
         """Calculate mean and standard deviation for accel and gyro"""
@@ -357,12 +358,12 @@ class MPU6050:
         self._i2c.writeto_mem(
             self._addr, MPU6050_PWR_MGMT_1, bytes([0x48])
         )  # b'01001000'
-        print("MPU6050 is now in low power mode.")
+        dprint("MPU6050 is now in low power mode.")
 
     def register_irq_function(self, func):
         """Register an external function to be called when the interrupt triggers."""
         self._int_pin.irq(trigger=Pin.IRQ_FALLING, handler=func)
-        print("New IRQ function registered.")
+        dprint("New IRQ function registered.")
 
     def enable_motion_detection(self, threshold=10, trigger_pin=2):
         """
@@ -398,7 +399,7 @@ class MPU6050:
             self._i2c.readfrom_mem(self._addr, MPU6050_INT_STATUS, 1)
 
         self.register_irq_function(motion_detected)
-        print(f"✅ DMP Motion Detection Enabled (Threshold: {threshold})")
+        dprint(f"✅ DMP Motion Detection Enabled (Threshold: {threshold})")
 
     def enable_low_power_dmp_motion_detection(self, threshold=2, sample_rate_div=16):
         """
@@ -407,7 +408,7 @@ class MPU6050:
             threshold (int): Sensitivity threshold for motion detection (1 LSB = 1mg).
             sample_rate_div (int): Lower sample rate to reduce power consumption.
         """
-        print("🔋 Enabling Low Power Mode with DMP Motion Detection...")
+        dprint("🔋 Enabling Low Power Mode with DMP Motion Detection...")
 
         self._i2c.writeto_mem(
             self._addr, MPU6050_USER_CTRL, b"\x04"
@@ -443,7 +444,7 @@ class MPU6050:
             self._addr, MPU6050_INT_STATUS, 1
         )  # clear firs interrupt
 
-        print(f"✅ Low Power DMP Motion Detection Enabled (Threshold: {threshold})")
+        dprint(f"✅ Low Power DMP Motion Detection Enabled (Threshold: {threshold})")
 
     def configure_for_deep_sleep(self, threshold=2, sample_rate_div=16):
         """Dedicated deep sleep config (called by prepare_for_deep_sleep).
@@ -461,7 +462,7 @@ class MPU6050:
 
     def upload_dmp_firmware(self):
         """Uploads the DMP firmware to the MPU6050."""
-        print("Uploading DMP Firmware...")
+        dprint("Uploading DMP Firmware...")
 
         # Reset MPU6050 and enable memory write mode
         self._i2c.writeto_mem(self._addr, MPU6050_PWR_MGMT_1, b"\x80")  # Reset device
@@ -484,7 +485,7 @@ class MPU6050:
 
     def enable_dmp(self):
         """Enables the DMP feature in the MPU6050."""
-        print("Enabling DMP...")
+        dprint("Enabling DMP...")
         self._i2c.writeto_mem(self._addr, MPU6050_PWR_MGMT_1, b"\x80")  # Reset device
         sleep_ms(100)
         self._i2c.writeto_mem(self._addr, MPU6050_PWR_MGMT_1, b"\x00")  # Wake up
@@ -494,11 +495,11 @@ class MPU6050:
 
         self._i2c.writeto_mem(self._addr, MPU6050_USER_CTRL, b"\x40")  # Enable DMP
         self._i2c.writeto_mem(self._addr, MPU6050_USER_CTRL, b"\x44")  # Enable FIFO
-        print("DMP Enabled.")
+        dprint("DMP Enabled.")
 
     def reset_mpu(self):
         """Fully reset the MPU6050 to its default configuration."""
-        print("🔄 Resetting MPU6050 to default settings...")
+        dprint("🔄 Resetting MPU6050 to default settings...")
         self._i2c.writeto_mem(
             self._addr, MPU6050_PWR_MGMT_1, b"\x80"
         )  # Reset bit (bit 7)
@@ -514,7 +515,7 @@ class MPU6050:
         self._i2c.writeto_mem(self._addr, 0x1F, b"\x00")  # MOT_THR
         self._i2c.writeto_mem(self._addr, 0x20, b"\x00")  # MOT_DUR
         self._i2c.readfrom_mem(self._addr, MPU6050_INT_STATUS, 1)  # Unlatch Int pin
-        print("✅ MPU6050 has been reset!")
+        dprint("✅ MPU6050 has been reset!")
 
 
 def face_from_tilt(
@@ -529,22 +530,21 @@ def face_from_tilt(
     margin=0.2,
     angle_margin=10,
 ):
-    """Classify upward face from one MPU tilt_refin() sample (g + roll/pitch)."""
-    if (115 <= roll <= 145) and (-50 <= pitch <= -30):
-        return "front_cutout"
-    if (-60 <= roll <= -20) and (20 <= pitch <= 40):
-        return "back_cutout"
-    if -margin <= x <= margin and -margin <= y <= margin:
-        return "left" if z > 0 else "right"
-    if -margin <= y <= margin and -margin <= z <= margin:
-        return "bottom" if x > 0 else "top"
-    if -margin <= x <= margin and -margin <= z <= margin:
-        return "front" if y > 0 else "back"
-    if abs(tilt_x) > 90 or abs(tilt_y) > 90 or abs(tilt_z) > 90:
-        return "out_margin"
-    if abs(roll) > angle_margin or abs(pitch) > angle_margin:
-        return "out_margin"
-    return "unknown"
+    """Same cone as settings.overlay_face_from_tilt. The boot overlay replaces this."""
+    from settings import overlay_face_from_tilt
+
+    return overlay_face_from_tilt(
+        tilt_x,
+        tilt_y,
+        tilt_z,
+        x,
+        y,
+        z,
+        roll,
+        pitch,
+        margin=margin,
+        angle_margin=angle_margin,
+    )
 
 
 def cube_face_upward(sensor: MPU6050, margin=0.2, angle_margin=10):
@@ -582,7 +582,7 @@ def sample_face_accel(sensor, margin=0.2, angle_margin=10):
 
 def print_orinetation(sensor: MPU6050, frequency: int = 10):
     while True:
-        print(sensor.pprint_raw(), f"\tFace: {cube_face_upward(sensor)}")
+        dprint(sensor.pprint_raw(), f"\tFace: {cube_face_upward(sensor)}")
         sleep_ms(int(1000 / frequency))
 
 

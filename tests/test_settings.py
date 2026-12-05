@@ -39,13 +39,21 @@ _MOVED = (
     "DEBUG",
     "SETTLE_STILL_MS",
     "FIRMWARE_VERSION",
-    "OTA_APP_MAX",
-    "OTA_HOLD_COLOR",
     "DEFAULT_SLEEP_TIME",
     "DEFAULT_UPLOAD_FRQ",
     "DEFAULT_OTA",
     "DEFAULT_INDICATOR_BLINK_DURATION",
     "DEFAULT_INDICATOR_BLINK_CYCLE",
+    "PICKUP_SOLID_MS",
+    "PICKUP_FALL_MS",
+    "PICKUP_FALL_STEPS",
+    "CONFIRM_HOLD_MS",
+    "CONFIRM_FADE_MS",
+    "CONFIRM_BLINK_MS",
+    "IDENTIFY_FLASHES",
+    "IDENTIFY_ON_MS",
+    "IDENTIFY_OFF_MS",
+    "TRACKING_OFF_FLASHES",
     "MAX_SLEEP_TIME",
     "FACES",
     "TIMER_NUM",
@@ -61,9 +69,6 @@ _MOVED = (
     "PAIRING_ALPHABET",
     "DEFAULT_API",
     "IDENTIFY_GREEN",
-    "OTA_ALLOWED_HOSTS",
-    "OTA_MIN_APP_SEGMENTS",
-    "ESP_IMAGE_MAGIC",
     "CALIBRATION_RED",
     "CALIBRATION_GREEN",
     "CALIBRATION_BLUE",
@@ -115,7 +120,6 @@ _MAIN_MUST_NOT_ASSIGN = (
     "I2C_SDA",
     "I2C_SCL",
     "MPU_INT_PIN",
-    "OTA_APP_MAX",
     "DEFAULT_BAT_CAPACITY",
     "DEFAULT_SLEEP_TIME",
     "DEFAULT_UPLOAD_FRQ",
@@ -132,7 +136,6 @@ _MAIN_MUST_NOT_ASSIGN = (
     "SETTLE_STILL_MS",
     "CPU_FREQ_HZ",
     "MAX_SLEEP_TIME",
-    "OTA_HOLD_COLOR",
     "SOFTAP_CAPTIVE_PORTAL_ENABLED",
 )
 
@@ -171,9 +174,22 @@ def test_supermini_pin_map():
     assert settings.DEFAULT_BAT_CAPACITY == 600
     assert settings.CPU_FREQ_HZ == 240000000
     assert settings.DEBUG is False
-    assert settings.SETTLE_STILL_MS == 10000
-    assert settings.FIRMWARE_VERSION == "0.2.5-stop"
+    assert settings.SETTLE_STILL_MS == 1500
+    assert settings.FIRMWARE_VERSION == "0.3.1"
     assert settings.DEFAULT_INDICATOR_BLINK_DURATION == 4000
+    assert settings.PICKUP_SOLID_MS == 1000
+    assert settings.PICKUP_FALL_MS == 3000
+    assert settings.PICKUP_FALL_STEPS == 128
+    assert settings.CONFIRM_HOLD_MS == 5000
+    assert settings.CONFIRM_FADE_MS == 2000
+    assert settings.CONFIRM_BLINK_MS == 1548
+    assert settings.IDENTIFY_FLASHES == 4
+    assert settings.IDENTIFY_ON_MS == 350
+    assert settings.IDENTIFY_OFF_MS == 200
+    assert settings.TRACKING_OFF_FLASHES == 4
+    assert settings.SETTLE_TIMEOUT_S == 40
+    assert settings.SETTLE_HZ == 5
+    assert settings.SETTLE_MOVE_G == 0.16
     assert settings.LIVE_EVENT_MAX_PER_WAKE == 30
     assert settings.PREVIEW_HTTP_MS == 2000
 
@@ -203,14 +219,18 @@ def test_overlay_face_from_tilt_matches_led_pinout():
     from settings import overlay_face_from_tilt as face
 
     z = (0, 0, 0)
+    corner = 0.57735026919
     assert face(*z, 0, 0, 1, 0, 0) == "left"
     assert face(*z, 0, 0, -1, 0, 0) == "right"
     assert face(*z, 1, 0, 0, 0, 0) == "bottom"
     assert face(*z, -1, 0, 0, 0, 0) == "top"
     assert face(*z, 0, 1, 0, 0, 0) == "front"
     assert face(*z, 0, -1, 0, 0, 0) == "back"
-    assert face(*z, 0, 0, 0, 130, -40) == "front_cutout"
-    assert face(*z, 0, 0, 0, -40, 30) == "back_cutout"
+    assert face(*z, -corner, corner, -corner, 0, 0) == "front_cutout"
+    assert face(*z, corner, -corner, corner, 0, 0) == "back_cutout"
+    # About 20 degrees off left, toward front. The old 10 degree gate said out_margin.
+    assert face(*z, 0, 0.3420, 0.9397, 0, 0) == "left"
+    assert face(*z, 0, 0.6428, 0.7660, 0, 0) == "out_margin"
 
 
 def test_apply_orientation_overlay_patches_frozen_pinout():

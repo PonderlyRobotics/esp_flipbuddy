@@ -13,6 +13,7 @@ from network import (
     hostname,
 )
 from settings import (
+    dprint,
     ASYNC_POLL_MS,
     DEFAULT_TIMEOUT_S,
     FAIL_FAST_MS,
@@ -113,7 +114,7 @@ def start_softap(essid, ip, subnet, authmode, settle_ms=250, retries=3, password
     for attempt in range(retries):
         try:
             gc.collect()
-            print(
+            dprint(
                 "SoftAP attempt",
                 attempt + 1,
                 "mem_free=",
@@ -128,11 +129,11 @@ def start_softap(essid, ip, subnet, authmode, settle_ms=250, retries=3, password
             else:
                 ap.config(essid=essid, authmode=authmode)
             ap.ifconfig((ip, subnet, ip, ip))
-            print("SoftAP up", ap.ifconfig(), "mem_free=", gc.mem_free())
+            dprint("SoftAP up", ap.ifconfig(), "mem_free=", gc.mem_free())
             return ap
         except OSError as e:
             last_err = e
-            print("SoftAP failed:", e, "mem_free=", gc.mem_free())
+            dprint("SoftAP failed:", e, "mem_free=", gc.mem_free())
             with suppress(Exception):
                 WLAN(AP_IF).active(False)
             release_sta()
@@ -191,7 +192,7 @@ def _scan_visible_ssids():
     try:
         results = _get_sta().scan() or []
     except OSError as e:
-        print("WiFi scan failed:", e)
+        dprint("WiFi scan failed:", e)
         return None, {}
 
     ssids = set()
@@ -213,7 +214,7 @@ def _scan_visible_ssids():
         prev = best.get(name)
         if prev is None or rssi > prev["rssi"]:
             best[name] = {"bssid": bssid, "channel": channel, "rssi": rssi}
-    print(f"WiFi scan: {len(ssids)} SSID(s) visible")
+    dprint(f"WiFi scan: {len(ssids)} SSID(s) visible")
     return ssids, best
 
 
@@ -226,7 +227,7 @@ def _configs_to_try(wifi_configs, visible):
     - otherwise only try SSIDs seen in the scan, plus any marked hidden
     """
     if visible is not None and len(visible) == 0:
-        print("WiFi scan empty; trying configured SSIDs anyway")
+        dprint("WiFi scan empty; trying configured SSIDs anyway")
         visible = None
     to_try = []
     for config in wifi_configs:
@@ -236,7 +237,7 @@ def _configs_to_try(wifi_configs, visible):
         if visible is None or config.get("hidden") or ssid in visible:
             to_try.append(config)
         else:
-            print(f"Skipping {ssid}: not in scan (AP away / wrong SSID)")
+            dprint(f"Skipping {ssid}: not in scan (AP away / wrong SSID)")
     return to_try
 
 
@@ -317,7 +318,7 @@ def _start_connect(sta, config):
     if channel:
         with suppress(Exception):
             sta.config(channel=channel)
-    print(f"Connecting to network: {ssid}...")
+    dprint(f"Connecting to network: {ssid}...")
     if bssid:
         try:
             sta.connect(ssid, password, bssid=bssid)
@@ -391,13 +392,13 @@ async def _wait_connected_async(sta, timeout, poll_ms):
 
 def _finish_attempt(sta, ssid, bssid, outcome):
     if outcome == "connected":
-        print(f"Connected to {ssid}! Config: {sta.ifconfig()}")
+        dprint(f"Connected to {ssid}! Config: {sta.ifconfig()}")
         _remember_ap(sta, ssid, bssid)
         return "connected"
     if outcome == "wrong_password":
-        print(f"Wrong password for {ssid}. Trying next...")
+        dprint(f"Wrong password for {ssid}. Trying next...")
     else:
-        print(f"Failed to connect to {ssid} ({outcome}).")
+        dprint(f"Failed to connect to {ssid} ({outcome}).")
     with suppress(Exception):
         sta.disconnect()
     return outcome
@@ -435,27 +436,27 @@ def do_connect(timeout=DEFAULT_TIMEOUT_S, low_power=False):
     sta = _get_sta()
 
     if sta.isconnected():
-        print("Already connected:", sta.ifconfig())
+        dprint("Already connected:", sta.ifconfig())
         last_connect_status = "already"
         return True
 
     wifi_configs = _wifi_configs()
     if not wifi_configs:
-        print("No WiFi credentials configured.")
+        dprint("No WiFi credentials configured.")
         last_connect_status = "no_creds"
         return False
 
     fast = _fast_candidate(wifi_configs)
     if fast:
-        print(f"Fast reconnect to {fast.get('ssid')}...")
+        dprint(f"Fast reconnect to {fast.get('ssid')}...")
         if _try_one(sta, fast, FAST_TIMEOUT_S, SYNC_POLL_MS) == "connected":
             last_connect_status = "connected"
             return True
-        print("Fast reconnect failed; scanning")
+        dprint("Fast reconnect failed; scanning")
 
     candidates, best = _scan_candidates(wifi_configs)
     if not candidates:
-        print("No configured SSID visible; skipping connect attempts.")
+        dprint("No configured SSID visible; skipping connect attempts.")
         last_connect_status = "no_ssid"
         return False
 
@@ -465,7 +466,7 @@ def do_connect(timeout=DEFAULT_TIMEOUT_S, low_power=False):
             last_connect_status = "connected"
             return True
 
-    print("All connection attempts failed.")
+    dprint("All connection attempts failed.")
     last_connect_status = "failed"
     return False
 
@@ -478,19 +479,19 @@ async def async_do_connect(timeout=DEFAULT_TIMEOUT_S, low_power=False):
     sta = _get_sta()
 
     if sta.isconnected():
-        print("Already connected:", sta.ifconfig())
+        dprint("Already connected:", sta.ifconfig())
         last_connect_status = "already"
         return True
 
     wifi_configs = _wifi_configs()
     if not wifi_configs:
-        print("No WiFi credentials configured.")
+        dprint("No WiFi credentials configured.")
         last_connect_status = "no_creds"
         return False
 
     fast = _fast_candidate(wifi_configs)
     if fast:
-        print(f"Fast reconnect to {fast.get('ssid')}...")
+        dprint(f"Fast reconnect to {fast.get('ssid')}...")
         await asyncio.sleep_ms(0)
         if (
             await _try_one_async(sta, fast, FAST_TIMEOUT_S, ASYNC_POLL_MS)
@@ -498,13 +499,13 @@ async def async_do_connect(timeout=DEFAULT_TIMEOUT_S, low_power=False):
         ):
             last_connect_status = "connected"
             return True
-        print("Fast reconnect failed; scanning")
+        dprint("Fast reconnect failed; scanning")
 
     await asyncio.sleep_ms(0)
     candidates, best = _scan_candidates(wifi_configs)
     await asyncio.sleep_ms(0)
     if not candidates:
-        print("No configured SSID visible; skipping connect attempts.")
+        dprint("No configured SSID visible; skipping connect attempts.")
         last_connect_status = "no_ssid"
         return False
 
@@ -514,6 +515,6 @@ async def async_do_connect(timeout=DEFAULT_TIMEOUT_S, low_power=False):
             last_connect_status = "connected"
             return True
 
-    print("All connection attempts failed.")
+    dprint("All connection attempts failed.")
     last_connect_status = "failed"
     return False

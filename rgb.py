@@ -2,10 +2,12 @@ import math
 
 import uasyncio as asyncio
 from settings import (
+    dprint,
     DEFAULT_INTENSITY_LEVEL,
     ENABLE_SOFTAP_INDICATOR,
     MAX_INTENSITY,
     SOFTAP_LED_COLOR,
+    TRACKING_OFF_FLASHES,
     TRIAD_FACES,
     TX_DIM_FACTOR,
 )
@@ -120,12 +122,11 @@ def _tracking_off_led_indices(face=None):
 
 
 async def blink_tracking_off(
-    np_obj, np_vcc=None, face=None, cycles=12, on_ms=120, off_ms=100
+    np_obj, np_vcc=None, face=None, cycles=TRACKING_OFF_FLASHES, on_ms=120, off_ms=100
 ):
-    """Rapid red blink on the upward face (tracking disabled).
+    """Four red flashes on the upward face (tracking disabled).
 
     Activity faces: that face's NeoPixel. Cutouts: TRIAD_FACES for that view.
-    Longer than a single activity tick so the cue is readable in a bag.
     Distinct from stop-face triad color and out_margin error_led.
     """
     if np_obj is None:
@@ -415,7 +416,7 @@ class FaceLEDNeoPixel(FaceLEDBase):
             self.np[self.led_index] = (r_out, g_out, b_out)
             self.np.write()
         else:
-            print("LED is inactive!")
+            dprint("LED is inactive!")
 
     def off(self):
         self.np[self.led_index] = (0, 0, 0)
@@ -533,12 +534,12 @@ class FaceLEDNeoPixel(FaceLEDBase):
         await self.update_blinking_params()
 
     async def triad_led(self, view, status=False, color_hex="#ff0040"):
-        print(f"triad_led called for {view}, status={status}")
+        dprint(f"triad_led called for {view}, status={status}")
         self.error_combo = []  # Clear previous error LED channels
         if status:
             triad_view = TRIAD_FACES.get(view, ())
             _ = [self.error_combo.append(pinout[face]["led"]) for face in triad_view]
-            print(f"error_combo{self.error_combo}")
+            dprint(f"error_combo{self.error_combo}")
             # Start background blinking task
             if self.task:
                 self._stop = True
@@ -547,7 +548,7 @@ class FaceLEDNeoPixel(FaceLEDBase):
                 self.task = None
             self._stop = False
             self.task = asyncio.create_task(self.periodic_blinking(2))
-            print("triad task started")
+            dprint("triad task started")
         else:
             self.error_combo = []
             self._stop = True
@@ -555,7 +556,7 @@ class FaceLEDNeoPixel(FaceLEDBase):
                 with suppress(asyncio.CancelledError):
                     await self.task
                 self.task = None
-            print("triad task cancelled")
+            dprint("triad task cancelled")
 
         self.get_rgb_calibrated(self.lower_band_hex, "err_lower")
         self.get_rgb_calibrated(color_hex, "err_upper")

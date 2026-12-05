@@ -12,7 +12,7 @@ still BootFSM / track. Success runs the portal, stops SoftAP, then deepsleeps.
 import gc
 import time
 
-from settings import AP_DURATION_S, AP_IP, AP_SUBNET, SLEEP_MS
+from settings import AP_DURATION_S, AP_IP, AP_SUBNET, SLEEP_MS, dprint
 
 
 def _bringup_softap():
@@ -20,7 +20,7 @@ def _bringup_softap():
     import network
 
     gc.collect()
-    print("ap_session: mem_free before WLAN", gc.mem_free())
+    dprint("ap_session: mem_free before WLAN", gc.mem_free())
 
     ap = network.WLAN(network.AP_IF)
     try:
@@ -29,10 +29,10 @@ def _bringup_softap():
             time.sleep_ms(300)
             gc.collect()
     except OSError as e:
-        print("ap_session: AP down warn", e)
+        dprint("ap_session: AP down warn", e)
 
     gc.collect()
-    print("ap_session: mem_free before active", gc.mem_free())
+    dprint("ap_session: mem_free before active", gc.mem_free())
     from credentials import get_ap_psk, maintenance_ssid
 
     psk = get_ap_psk()
@@ -40,10 +40,10 @@ def _bringup_softap():
     ap.active(True)
     ap.config(essid=ssid, authmode=network.AUTH_WPA_WPA2_PSK, password=psk)
     ap.ifconfig((AP_IP, AP_SUBNET, AP_IP, AP_IP))
-    print("ap_session: SoftAP OK", ap.ifconfig(), "mem_free", gc.mem_free())
+    dprint("ap_session: SoftAP OK", ap.ifconfig(), "mem_free", gc.mem_free())
     from credentials import psk_log_hint
 
-    print("ap_session: SoftAP PSK %s" % psk_log_hint(psk))
+    dprint("ap_session: SoftAP PSK %s" % psk_log_hint(psk))
     return ap
 
 
@@ -83,19 +83,19 @@ async def _portal(ap):
 
     from credentials import maintenance_ssid
 
-    print(
+    dprint(
         "ap_session: portal up %ds - join WiFi '%s' (WPA2) -> http://%s/"
         % (AP_DURATION_S, maintenance_ssid(), AP_IP)
     )
     for i in range(AP_DURATION_S):
         await asyncio.sleep(1)
         if i % 30 == 0:
-            print("ap_session: t=%ds mem_free=%s" % (i, gc.mem_free()))
+            dprint("ap_session: t=%ds mem_free=%s" % (i, gc.mem_free()))
 
     try:
         fsm.shutdown()
     except Exception as e:
-        print("ap_session: shutdown", e)
+        dprint("ap_session: shutdown", e)
 
 
 def _stop_ap(ap):
@@ -120,8 +120,8 @@ def run():
     try:
         ap = _bringup_softap()
     except OSError as e:
-        print("ap_session: SoftAP failed:", e, "mem_free", gc.mem_free())
-        print("ap_session: hand back to main.py")
+        dprint("ap_session: SoftAP failed:", e, "mem_free", gc.mem_free())
+        dprint("ap_session: hand back to main.py")
         _stop_ap(ap)
         return
 
@@ -130,13 +130,13 @@ def run():
 
         asyncio.run(_portal(ap))
     except Exception as e:
-        print("ap_session: portal error:", e)
+        dprint("ap_session: portal error:", e)
         _stop_ap(ap)
         gc.collect()
         return
 
     _stop_ap(ap)
-    print("ap_session: portal done -> deepsleep %dms" % SLEEP_MS)
+    dprint("ap_session: portal done -> deepsleep %dms" % SLEEP_MS)
     try:
         from machine import deepsleep
 

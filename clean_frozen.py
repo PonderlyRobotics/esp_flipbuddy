@@ -40,11 +40,13 @@ class DocstringStripper(ast.NodeTransformer):
 
 
 class PrintRemover(ast.NodeTransformer):
+    """Drop print() and dprint() lines. settings.DEBUG cannot reach a frozen copy."""
+
     def visit_Expr(self, node):
         if (
             isinstance(node.value, ast.Call)
             and isinstance(node.value.func, ast.Name)
-            and node.value.func.id == "print"
+            and node.value.func.id in ("print", "dprint")
         ):
             return None
         return self.generic_visit(node)

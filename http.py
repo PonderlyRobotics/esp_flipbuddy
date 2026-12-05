@@ -2,7 +2,7 @@ import network
 import uasyncio as asyncio
 import ujson as json
 from credentials import load_credentials, store_credentials
-from settings import PREVIEW_HTTP_MS
+from settings import PREVIEW_HTTP_MS, dprint
 from util import suppress
 
 
@@ -100,10 +100,10 @@ class HttpSession:
     async def open(self, url, timeout=8):
         parsed = parse_https_url(url)
         if not parsed:
-            print("Refusing non-HTTPS API URL")
+            dprint("Refusing non-HTTPS API URL")
             return False
         if not _sta_up():
-            print("No network connection")
+            dprint("No network connection")
             return False
         host, port, _path = parsed
         if self.writer is not None and self.host == host and self.port == port:
@@ -115,7 +115,7 @@ class HttpSession:
                 timeout,
             )
         except Exception as e:
-            print("HttpSession open failed:", e)
+            dprint("HttpSession open failed:", e)
             return False
         self.host = host
         self.port = port
@@ -139,11 +139,11 @@ class HttpSession:
     async def request(self, method, url, headers=None, data=None, timeout=8):
         """Drain the full response before the next write. Returns body / HttpAuthError / None."""
         if not _sta_up():
-            print("No network connection")
+            dprint("No network connection")
             return None
         parsed = parse_https_url(url)
         if not parsed:
-            print("Refusing non-HTTPS API URL")
+            dprint("Refusing non-HTTPS API URL")
             return None
         host, port, path = parsed
         if self.writer is None or self.host != host or self.port != port:
@@ -171,7 +171,7 @@ class HttpSession:
                     await self.writer.drain()
             code, body, conn_close = await self._read_response(timeout)
         except Exception as e:
-            print("HttpSession request failed:", e)
+            dprint("HttpSession request failed:", e)
             await self.close()
             return None
         if conn_close:
@@ -199,7 +199,7 @@ class HttpSession:
         timeout = max(ms / 1000.0, 0.05)
         parsed = parse_https_url(url)
         if not parsed:
-            print("Refusing non-HTTPS API URL")
+            dprint("Refusing non-HTTPS API URL")
             return None
         host, port, path = parsed
         if self.host != host or self.port != port:
@@ -225,11 +225,11 @@ class HttpSession:
                     await asyncio.wait_for(self.writer.drain(), timeout)
             code, body, conn_close = await self._read_response(timeout)
         except asyncio.TimeoutError:
-            print("preview POST timeout")
+            dprint("preview POST timeout")
             await self.close()
             return None
         except Exception as e:
-            print("HttpSession post_ff failed:", e)
+            dprint("HttpSession post_ff failed:", e)
             await self.close()
             return None
         if conn_close:
@@ -340,12 +340,12 @@ async def close_cloud_session():
 
 async def async_http_post(url, data, headers=None, timeout=5):
     """Perform async HTTP POST request using asyncio streams."""
-    print("Requesting URL:", url)
+    dprint("Requesting URL:", url)
 
     # Check network
     wlan = network.WLAN(network.STA_IF)
     if not wlan.isconnected():
-        print("No network connection")
+        dprint("No network connection")
         return None
 
     # Parse URL
@@ -353,10 +353,10 @@ async def async_http_post(url, data, headers=None, timeout=5):
         proto = "https"
         url = url[8:]
     elif url.startswith("http://"):
-        print("Refusing cleartext HTTP API")
+        dprint("Refusing cleartext HTTP API")
         return None
     else:
-        print("Refusing non-HTTPS API URL")
+        dprint("Refusing non-HTTPS API URL")
         return None
 
     if "/" in url:
@@ -372,11 +372,11 @@ async def async_http_post(url, data, headers=None, timeout=5):
     else:
         port = 443 if proto == "https" else 80
 
-    print(f"Parsed: {proto}://{host}:{port}{path}")
+    dprint(f"Parsed: {proto}://{host}:{port}{path}")
 
     try:
         # Use asyncio.open_connection which handles non-blocking socket creation and SSL
-        print(f"Connecting to {host}:{port}...")
+        dprint(f"Connecting to {host}:{port}...")
         if proto == "https":
             # server_hostname is required for SNI
             reader, writer = await asyncio.wait_for(
@@ -388,7 +388,7 @@ async def async_http_post(url, data, headers=None, timeout=5):
                 asyncio.open_connection(host, port), timeout
             )
 
-        print("Connected")
+        dprint("Connected")
 
         # Prepare request (HTTP/1.0 to match urequests behavior)
         body_bytes = b"" if data is None else json.dumps(data).encode("utf-8")
@@ -411,21 +411,21 @@ async def async_http_post(url, data, headers=None, timeout=5):
 
         request_headers += "\r\n"
 
-        print("Sending request headers...")
+        dprint("Sending request headers...")
         writer.write(request_headers.encode("utf-8"))
         await writer.drain()
 
-        print(f"Sending body ({len(body_bytes)} bytes)...")
+        dprint(f"Sending body ({len(body_bytes)} bytes)...")
         # Send body in chunks
         chunk_size = 1024
         for i in range(0, len(body_bytes), chunk_size):
             writer.write(body_bytes[i : i + chunk_size])
             await writer.drain()
 
-        print("Request sent")
+        dprint("Request sent")
 
         # Read response
-        print("Reading response...")
+        dprint("Reading response...")
         response = b""
         content_length = -1
 
@@ -439,7 +439,7 @@ async def async_http_post(url, data, headers=None, timeout=5):
                     with suppress(BaseException):
                         content_length = int(line.split(b":")[1].strip())
             except asyncio.TimeoutError:
-                print("Header read timeout")
+                dprint("Header read timeout")
                 break
 
         # Read body if Content-Length is known
@@ -450,9 +450,9 @@ async def async_http_post(url, data, headers=None, timeout=5):
                 )
                 response += b"\r\n" + body
             except asyncio.TimeoutError:
-                print("Body read timeout")
+                dprint("Body read timeout")
             except Exception as e:
-                print("Body read error:", e)
+                dprint("Body read error:", e)
         else:
             # Fallback for no Content-Length or chunked (simplified)
             try:
@@ -461,7 +461,7 @@ async def async_http_post(url, data, headers=None, timeout=5):
             except Exception:
                 pass
 
-        print("Response received, len:", len(response))
+        dprint("Response received, len:", len(response))
 
         writer.close()
         await writer.wait_closed()
@@ -475,14 +475,14 @@ async def async_http_post(url, data, headers=None, timeout=5):
             return None
 
         status_line = response[: response.find(b"\r\n")].decode()
-        print("Status:", status_line)
+        dprint("Status:", status_line)
 
         code = _status_code_from_line(status_line)
         body = response[header_end + 4 :].decode()
         return http_result_for_status(code, body)
 
     except Exception as e:
-        print("Async HTTP failed:", e)
+        dprint("Async HTTP failed:", e)
         return None
 
 
@@ -494,7 +494,7 @@ async def async_rotate_device_token(url, session=None):
     """
     credentials = load_credentials()
     if not credentials:
-        print("No credentials found. Device is not registered.")
+        dprint("No credentials found. Device is not registered.")
         return None
 
     headers = {
@@ -513,10 +513,10 @@ async def async_rotate_device_token(url, session=None):
         data = json.loads(response)
         if "new_device_token" in data:
             new_token = data["new_device_token"]
-            print("Token rotated successfully!")
+            dprint("Token rotated successfully!")
             store_credentials(credentials["device_id"], new_token)
             return new_token
-        print("Token is still valid.")
+        dprint("Token is still valid.")
     return None
 
 
@@ -535,23 +535,23 @@ async def async_post_request(url, data, extra_header=None, timeout=5, session=No
     else:
         response = await async_http_post(url, data, headers, timeout)
     if is_http_auth_error(response):
-        print("Request failed (auth %s)" % response.status)
+        dprint("Request failed (auth %s)" % response.status)
         return response
     if response:
-        print("Request successful!")
-        print("Response:", response)
+        dprint("Request successful!")
+        dprint("Response:", response)
         return response  # Return the response body
     else:
-        print("Request failed")
+        dprint("Request failed")
         return None
 
 
 async def async_http_get(url, headers=None, timeout=8):
-    print("GET requesting URL:", url)
+    dprint("GET requesting URL:", url)
 
     wlan = network.WLAN(network.STA_IF)
     if not wlan.isconnected():
-        print("No network connection")
+        dprint("No network connection")
         return None
 
     # Parse URL (same as POST)
@@ -559,10 +559,10 @@ async def async_http_get(url, headers=None, timeout=8):
         proto = "https"
         url = url[8:]
     elif url.startswith("http://"):
-        print("Refusing cleartext HTTP API")
+        dprint("Refusing cleartext HTTP API")
         return None
     else:
-        print("Refusing non-HTTPS API URL")
+        dprint("Refusing non-HTTPS API URL")
         return None
 
     if "/" in url:
@@ -631,17 +631,17 @@ async def async_http_get(url, headers=None, timeout=8):
             return None
 
         status_line = response[: response.find(b"\r\n")].decode()
-        print("GET Status:", status_line)
+        dprint("GET Status:", status_line)
         code = _status_code_from_line(status_line)
         body = response[header_end + 4 :].decode("utf-8")
         result = http_result_for_status(code, body)
         if code not in ("200", "201"):
-            print(f"GET failed ({status_line}):")
-            print(body)
+            dprint(f"GET failed ({status_line}):")
+            dprint(body)
         return result
 
     except Exception as e:
-        print("Async HTTP GET failed:", e)
+        dprint("Async HTTP GET failed:", e)
         return None
 
 

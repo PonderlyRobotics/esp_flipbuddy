@@ -22,8 +22,10 @@ import json as stdjson
 import sys
 import time as real_time
 import types
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from unittest.mock import MagicMock, patch, AsyncMock
+
+_REAL_ASYNCIO_SLEEP = asyncio.sleep
 
 # ------------------------------------------------------------------
 # Early mocks for MicroPython modules (must happen BEFORE any project imports)
@@ -140,7 +142,9 @@ from main import (
     BootFSM,
     ActiveFSM,
     UploadFSM,
+    activity_wake_envelope,
     face_is_stop,
+    face_watch_turn,
     fibonacci,
     apply_backoff,
     reset_backoff,
@@ -427,7 +431,7 @@ class _SettleClock:
 
 
 @contextmanager
-def _patch_settle_hw(wake=None, samples=None, hint_fresh=True):
+def _patch_settle_hw(wake=None, samples=None, hint_fresh=True, read=None):
     """Patch ActiveFSM settle: wake reason, MPU sample helper, 5 Hz clock."""
     if wake is None:
         wake = main.PIN_WAKE
@@ -437,12 +441,17 @@ def _patch_settle_hw(wake=None, samples=None, hint_fresh=True):
 
     def _next(*_a, **_k):
         nonlocal last
+        if read is not None:
+            return read()
         if seq:
             last = seq.pop(0)
         return last
 
     async def _sleep_ms(n):
+        # The visit-long watch naps on this mock. A nap that does not yield
+        # starves detect_face's real sleep and the host suite hangs.
         clock.ms += int(n)
+        await asyncio.sleep(0)
 
     with (
         patch("main.wake_reason", return_value=wake),
@@ -487,20 +496,23 @@ async def test_activefsm_settle_timer_wake_is_single_sample():
     sleep_ms.assert_not_called()
 
 
+def _assert_still_hold(clock):
+    """Live settle commits at 1.5 s, not the old 10 s hold."""
+    assert clock.ms >= 1500
+    assert clock.ms <= 1500 + (1000 // main.SETTLE_HZ)
+
+
 async def test_activefsm_settle_timer_wake_previews_when_watched():
     """S3 often TIMER-wakes; watched cubes still run the preview settle loop."""
-    from util import SETTLE_STABLE_SAMPLES
-
     cfg = make_fake_config()
     trk = make_fake_tracker()
     trk.front.activity_id = "act-sleep"
     active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
-    n = SETTLE_STABLE_SAMPLES
-    samples = [((0.0, 1.0, 0.0), "front")] * n
+    samples = [((0.0, 1.0, 0.0), "front")] * 3
     sess = MagicMock()
     sess.is_open = MagicMock(return_value=True)
     with (
-        _patch_settle_hw(wake=0, samples=samples, hint_fresh=True),
+        _patch_settle_hw(wake=0, samples=samples, hint_fresh=True) as clock,
         patch("main.sta_is_connected", return_value=True),
         patch("main.cloud_session", return_value=sess),
         patch("main.async_do_connect", new_callable=AsyncMock) as connect,
@@ -509,26 +521,25 @@ async def test_activefsm_settle_timer_wake_previews_when_watched():
     connect.assert_not_called()
     assert active.face_obj is trk.front
     assert trk.front.led.status == "ACTIVE"
+    _assert_still_hold(clock)
 
 
-async def test_activefsm_settle_commits_assigned_face_after_fifty_samples():
-    from util import SETTLE_STABLE_SAMPLES
-
+async def test_activefsm_settle_commits_assigned_face_after_still_hold():
     cfg = make_fake_config()
     trk = make_fake_tracker()
     trk.front.activity_id = "act-sleep"
     active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
-    n = SETTLE_STABLE_SAMPLES
-    samples = [((0.0, 1.0, 0.0), "front")] * n
-    with _patch_settle_hw(samples=samples):
+    samples = [((0.0, 1.0, 0.0), "front")] * 3
+    with _patch_settle_hw(samples=samples) as clock:
         await active.settle_face()
     assert active.face_obj is trk.front
     assert trk.front.led.status == "ACTIVE"
+    _assert_still_hold(clock)
+    assert active._turn is False
 
 
-async def test_activefsm_settle_rotation_switches_preview_led():
-    from util import SETTLE_STABLE_SAMPLES
-
+async def test_activefsm_settle_face_change_follows_the_new_face():
+    """A new face during settle lights that face. It does not replay every LED."""
     cfg = make_fake_config()
     trk = make_fake_tracker()
     trk.front.activity_id = "act-sleep"
@@ -536,12 +547,11 @@ async def test_activefsm_settle_rotation_switches_preview_led():
     active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
     samples = [((0.0, 1.0, 0.0), "front")] * 2 + [
         ((0.0, 0.0, -1.0), "right")
-    ] * SETTLE_STABLE_SAMPLES
+    ] * 3
     with _patch_settle_hw(samples=samples):
         await active.settle_face()
+    assert active._turn is False
     assert active.face_obj is trk.right
-    assert trk.right.led.status == "ACTIVE"
-    assert trk.front.led.status == "INACTIVE"
 
 
 async def test_activefsm_settle_out_margin_does_not_error():
@@ -598,7 +608,63 @@ async def test_detect_face_reuses_mpu_from_settle():
     ):
         await active.detect_face()
     si.assert_not_called()
-    mpu.enable_low_power_dmp_motion_detection.assert_called()
+    mpu.enable_low_power_dmp_motion_detection.assert_not_called()
+
+
+async def test_settle_face_reuses_existing_mpu():
+    """A settle replay reads the MPU already in measure mode."""
+    cfg = make_fake_config()
+    trk = make_fake_tracker()
+    active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
+    mpu = MagicMock()
+    active._mpu = mpu
+    seen = []
+
+    def _read(sensor, *_a, **_k):
+        seen.append(sensor)
+        return ((0.0, 1.0, 0.0), "front")
+
+    with (
+        patch("main.wake_reason", return_value=0),
+        patch("main.sensor_init") as si,
+        patch("main._read_mpu_settle", side_effect=_read),
+        patch("main.wdt_feed"),
+    ):
+        await active.settle_face()
+    si.assert_not_called()
+    assert seen == [mpu, mpu]
+    assert active._mpu is mpu
+
+
+async def test_settle_face_inits_mpu_when_missing():
+    """Cold settle still builds an MPU when this visit has none."""
+    cfg = make_fake_config()
+    trk = make_fake_tracker()
+    active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
+    created = MagicMock()
+    seen = []
+
+    def _read(sensor, *_a, **_k):
+        seen.append(sensor)
+        return ((0.0, 1.0, 0.0), "front")
+
+    with (
+        patch("main.wake_reason", return_value=0),
+        patch("main.sensor_init", return_value=created) as si,
+        patch("main._read_mpu_settle", side_effect=_read),
+        patch("main.wdt_feed"),
+    ):
+        await active.settle_face()
+    si.assert_called_once()
+    assert active._mpu is created
+    assert seen == [created, created]
+
+
+def test_face_watch_ignores_indicator_and_margin():
+    assert face_watch_turn("FACE_INDICATOR", "FACE_INDICATOR", "front", "back") is False
+    assert face_watch_turn("ACTIVE_TRACKING", "FACE_INDICATOR", "front", "out_margin") is False
+    assert face_watch_turn("ACTIVE_TRACKING", "FACE_INDICATOR", "front", "front") is False
+    assert face_watch_turn("ACTIVE_TRACKING", "FACE_INDICATOR", "front", "back") is True
 
 
 def test_apply_remote_config_stores_active():
@@ -617,6 +683,74 @@ def test_apply_remote_config_stores_active():
     assert cfg.running["settings"]["active"] is False
 
 
+def test_apply_remote_config_stores_stop_cap_and_clears_an_omitted_one():
+    cfg = make_fake_config()
+    body = {
+        "settings": {
+            "orientation_check_frequency": 18,
+            "ota_enabled": True,
+            "remote_server": "https://api.flipbuddy.app",
+            "active": True,
+            "stop_face_cap_s": 10800,
+        }
+    }
+    cfg.apply_remote_config(body)
+    assert cfg.running["settings"]["stop_face_cap_s"] == 10800
+    del body["settings"]["stop_face_cap_s"]
+    cfg.apply_remote_config(body)
+    assert "stop_face_cap_s" not in cfg.running["settings"]
+
+
+def test_failed_config_get_keeps_the_stored_cap():
+    cfg = make_fake_config()
+    cfg.running["settings"]["stop_face_cap_s"] = 21600
+    main.store_stop_face_cap(cfg, None)
+    assert cfg.running["settings"]["stop_face_cap_s"] == 21600
+
+
+async def test_stop_face_cap_raises_ceiling_when_unplugged():
+    cfg = make_fake_config()
+    cfg.running["settings"]["active"] = True
+    cfg.running["settings"]["stop_face_cap_s"] = 10800
+    cfg.running["settings"]["orientation_check_frequency"] = 18
+    trk = make_fake_tracker()
+    trk.front_cutout.stop_face = True
+    active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
+    active.face_obj = trk.front_cutout
+    with (
+        patch("main.read_battery_voltage", return_value={"adjusted_voltage_v": 3.7}),
+        patch("main.apply_backoff", return_value=990) as backoff,
+        patch.object(trk, "stop_all", new_callable=AsyncMock),
+    ):
+        await active.stop_tracking()
+    assert backoff.call_args.args[1] == 10800
+
+
+async def test_stop_face_cap_stays_15_min_on_usb_or_tracking_off():
+    cfg = make_fake_config()
+    cfg.running["settings"]["stop_face_cap_s"] = 10800
+    cfg.running["settings"]["orientation_check_frequency"] = 18
+    trk = make_fake_tracker()
+    trk.front_cutout.stop_face = True
+    active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
+    active.face_obj = trk.front_cutout
+    with (
+        patch("main.read_battery_voltage", return_value={"adjusted_voltage_v": 4.4}),
+        patch("main.apply_backoff", return_value=900) as backoff,
+        patch.object(trk, "stop_all", new_callable=AsyncMock),
+    ):
+        await active.stop_tracking()
+    assert backoff.call_args.args[1] == 900
+    cfg.running["settings"]["active"] = False
+    with (
+        patch("main.read_battery_voltage", return_value={"adjusted_voltage_v": 3.7}),
+        patch("main.apply_backoff", return_value=900) as off_backoff,
+        patch.object(trk, "stop_all", new_callable=AsyncMock),
+    ):
+        await active.stop_tracking()
+    assert off_backoff.call_args.args[1] == 900
+
+
 async def test_tracking_off_uses_profile_sleep_and_upward_face_led():
     cfg = make_fake_config()
     cfg.running["settings"]["active"] = False
@@ -627,10 +761,31 @@ async def test_tracking_off_uses_profile_sleep_and_upward_face_led():
     assert active.is_tracking_off() is True
     first = next(t for t in active.rules[active.S_FACE_INDICATOR] if t.condition())
     assert first.next_state == active.S_TRACKING_OFF
-    with patch("main.blink_tracking_off", new_callable=AsyncMock) as blink:
+    clock = _SettleClock()
+    blinks = {"n": 0, "at": 0}
+
+    async def _blink(*_a, **kwargs):
+        assert kwargs.get("cycles") == 4
+        assert kwargs.get("face") == "front"
+        blinks["n"] += 1
+        clock.ms += 800
+        blinks["at"] = clock.ms
+
+    async def _sleep_ms(n):
+        clock.ms += int(n)
+
+    with (
+        patch("main.blink_tracking_off", _blink),
+        patch("main.async_do_connect", new_callable=AsyncMock) as connect,
+        patch("main.asyncio.sleep_ms", _sleep_ms, create=True),
+        patch.object(main.time, "ticks_ms", clock.ticks_ms),
+        patch.object(main.time, "ticks_diff", clock.ticks_diff),
+        patch.object(main.time, "ticks_add", clock.ticks_add),
+    ):
         await active.show_tracking_off_led()
-    blink.assert_awaited()
-    assert blink.await_args.kwargs.get("face") == "front"
+    connect.assert_not_called()
+    assert blinks["n"] == 1
+    assert clock.ms - blinks["at"] >= 1500
     assert active.sleep_ms == 300_000
 
 
@@ -643,9 +798,32 @@ async def test_tracking_off_does_not_enter_softap():
     checked = active.rules[active.S_FACE_CHECKED]
     chosen = next(t for t in checked if t.condition())
     assert chosen.next_state == active.S_TRACKING_OFF
-    with patch("main.blink_tracking_off", new_callable=AsyncMock) as blink:
+    seen = []
+    clock = _SettleClock()
+    marks = {"at": 0}
+
+    async def _blink(*_a, **kwargs):
+        assert kwargs.get("cycles") == 4
+        seen.append(kwargs.get("face"))
+        clock.ms += 800
+        marks["at"] = clock.ms
+
+    async def _sleep_ms(n):
+        clock.ms += int(n)
+
+    with (
+        patch("main.blink_tracking_off", _blink),
+        patch("main.async_do_connect", new_callable=AsyncMock) as connect,
+        patch("main.asyncio.sleep_ms", _sleep_ms, create=True),
+        patch.object(main.time, "ticks_ms", clock.ticks_ms),
+        patch.object(main.time, "ticks_diff", clock.ticks_diff),
+        patch.object(main.time, "ticks_add", clock.ticks_add),
+    ):
         await active.show_tracking_off_led()
-    assert blink.await_args.kwargs.get("face") == "back_cutout"
+    connect.assert_not_called()
+    assert seen == ["back_cutout"]
+    assert "top" not in seen
+    assert clock.ms - marks["at"] >= 1500
 
 
 async def test_tracking_off_motion_skips_wifi_timer_checks_config():
@@ -784,7 +962,8 @@ async def test_hint_stale_pin_wake_does_not_connect():
     connect.assert_not_called()
 
 
-async def test_hint_fresh_pin_wake_starts_connect_during_indicator():
+async def test_hint_fresh_pin_wake_starts_connect_after_envelope():
+    """Wi-Fi starts after the activity envelope, not inside it."""
     cfg = make_fake_config()
     trk = make_fake_tracker()
     _quiet_indicator_leds(trk)
@@ -793,12 +972,21 @@ async def test_hint_fresh_pin_wake_starts_connect_during_indicator():
     sess = MagicMock()
     sess.open = AsyncMock(return_value=True)
     sess.is_open = MagicMock(return_value=True)
+    order = []
+
+    async def _env(*_a, **_k):
+        order.append("env")
+        assert "wifi" not in order
+
+    async def _connect(*_a, **_k):
+        order.append("wifi")
+        return True
+
     with (
         patch("main.wake_reason", return_value=main.PIN_WAKE),
         patch("main.hint_is_fresh", return_value=True),
-        patch(
-            "main.async_do_connect", new_callable=AsyncMock, return_value=True
-        ) as connect,
+        patch("main.async_do_connect", _connect),
+        patch("main.activity_wake_envelope", _env),
         patch("main.cloud_session", return_value=sess),
         patch(
             "main.get_remote_config",
@@ -809,8 +997,7 @@ async def test_hint_fresh_pin_wake_starts_connect_during_indicator():
         patch("main.asyncio.sleep", new_callable=AsyncMock),
     ):
         await active.show_face_indicator()
-    connect.assert_awaited()
-    assert connect.await_count == 1
+    assert order == ["env", "wifi"]
 
 
 async def test_hint_fresh_tracking_off_skips_early_wifi():
@@ -830,17 +1017,21 @@ async def test_hint_fresh_tracking_off_skips_early_wifi():
 
 
 async def test_timer_wake_never_early_radio():
+    """A timer wake does not run the pickup envelope or start Wi-Fi."""
     cfg = make_fake_config()
     trk = make_fake_tracker()
     _quiet_indicator_leds(trk)
+    trk.front.activity_id = "act-sleep"
     active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
     with (
         patch("main.wake_reason", return_value=0),
         patch("main.hint_is_fresh", return_value=True),
         patch("main.async_do_connect", new_callable=AsyncMock) as connect,
+        patch("main.activity_wake_envelope", new_callable=AsyncMock) as envelope,
     ):
         await active.show_face_indicator()
     connect.assert_not_called()
+    envelope.assert_not_called()
 
 
 async def test_preview_switch_posts_once_per_face_change():
@@ -1008,7 +1199,6 @@ async def test_uploadfsm_reuses_warm_session():
         patch("main.sync_time_if_possible", new_callable=AsyncMock),
         patch("main.read_battery_voltage", return_value={"adjusted_voltage_v": 3.7}),
         patch("main.get_remote_config", new_callable=AsyncMock, return_value=None),
-        patch("main.ota_weekly_check", new_callable=AsyncMock, return_value=None),
         patch(
             "main.push_tracking_log_to_remote",
             new_callable=AsyncMock,
@@ -1061,21 +1251,845 @@ def test_missing_live_ok_until_is_stale():
         assert main.hint_is_fresh() is False
 
 
-async def test_start_tracking_clears_preview_then_blinks():
+def _quiet_track_led(led):
+    led.inactive = AsyncMock()
+    led.active = MagicMock()
+    led.blinking_effect = AsyncMock()
+    led.set_static_color = MagicMock()
+    led.get_total_blink_time = MagicMock(return_value=0)
+    led.task = None
+    led.off = MagicMock()
+
+
+async def test_start_tracking_timer_fades_once_without_hold():
+    """A timer wake plays one 4 s blink. No 5 s hold, no repeating blink task."""
     cfg = make_fake_config()
     trk = make_fake_tracker()
     trk.front.activity_id = "act-sleep"
-    trk.front.led.inactive = AsyncMock()
-    trk.front.led.active = MagicMock()
-    trk.front.led.get_total_blink_time = MagicMock(return_value=0)
+    _quiet_track_led(trk.front.led)
     active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
     active.face_obj = trk.front
     active._preview_face = trk.front
-    with patch("main.wdt_feed"), patch("main.reset_backoff"):
+    clock = _SettleClock()
+    naps = []
+
+    async def _fast_nap(ms):
+        naps.append(int(ms))
+        clock.ms += int(ms)
+
+    with (
+        patch("main.wdt_feed"),
+        patch("main.reset_backoff"),
+        patch("main.wake_reason", return_value=0),
+        patch.object(main.time, "ticks_ms", clock.ticks_ms),
+        patch("main._nap_ms", _fast_nap),
+    ):
         await active.start_tracking()
     trk.front.led.inactive.assert_awaited()
-    trk.front.led.active.assert_called()
+    trk.front.led.active.assert_not_called()
+    trk.front.led.blinking_effect.assert_not_awaited()
+    assert sum(naps) == 4000
+    assert 5000 not in naps
+    assert trk.front.led.task is None
     assert active._preview_face is None
+
+
+async def test_activity_start_restores_base_sleep_after_stop():
+    """A stop-face backoff must not stick once an activity face starts."""
+    cfg = make_fake_config()
+    cfg.running["settings"]["orientation_check_frequency"] = 18
+    trk = make_fake_tracker()
+    trk.front.activity_id = "act-front"
+    _quiet_track_led(trk.front.led)
+    _quiet_track_led(trk.front_cutout.led)
+    active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
+    active.face_obj = trk.front_cutout
+    with patch("main.wdt_feed"), patch("main.wake_reason", return_value=0):
+        await active.stop_tracking()
+    assert active.sleep_ms > 18_000
+    active.face_obj = trk.front
+
+    async def _fade(self):
+        self._turn = True
+
+    with (
+        patch("main.wdt_feed"),
+        patch("main.wake_reason", return_value=0),
+        patch(
+            "main.read_battery_voltage",
+            return_value={"adjusted_voltage_v": 3.7},
+        ),
+        patch.object(ActiveFSM, "_timer_fade", _fade),
+    ):
+        await active.start_tracking()
+    assert active.sleep_ms == 18_000
+
+
+async def test_start_tracking_motion_hold_then_one_or_two_blinks():
+    cfg = make_fake_config()
+    trk = make_fake_tracker()
+    trk.front.activity_id = "act-sleep"
+    trk.right.activity_id = "act-work"
+    _quiet_track_led(trk.front.led)
+    active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
+    active.face_obj = trk.front
+    trk.set_active_face("front")
+    clock = _SettleClock()
+
+    async def _nap(n):
+        clock.ms += int(n)
+
+    with (
+        patch("main.wdt_feed"),
+        patch("main.reset_backoff"),
+        patch("main.wake_reason", return_value=main.PIN_WAKE),
+        patch("main.asyncio.sleep_ms", _nap, create=True),
+        patch.object(main.time, "ticks_ms", clock.ticks_ms),
+        patch.object(main.time, "ticks_diff", clock.ticks_diff),
+        patch.object(main.time, "ticks_add", clock.ticks_add),
+    ):
+        await active.start_tracking()
+    trk.front.led.active.assert_not_called()
+    trk.front.led.set_static_color.assert_called()
+    trk.front.led.blinking_effect.assert_awaited()
+    assert trk.front.led.duration_ms == 1548
+    assert trk.front.led.cycles == 1
+    assert trk.front.led.task is None
+    assert clock.ms >= 5000
+
+    _quiet_track_led(trk.right.led)
+    active.face_obj = trk.right
+    trk.set_active_face("front")
+    clock.ms = 0
+    with (
+        patch("main.wdt_feed"),
+        patch("main.reset_backoff"),
+        patch("main.wake_reason", return_value=main.PIN_WAKE),
+        patch("main.asyncio.sleep_ms", _nap, create=True),
+        patch.object(main.time, "ticks_ms", clock.ticks_ms),
+        patch.object(main.time, "ticks_diff", clock.ticks_diff),
+        patch.object(main.time, "ticks_add", clock.ticks_add),
+    ):
+        await active.start_tracking()
+    assert trk.right.led.cycles == 2
+    assert trk.right.led.duration_ms == 1548
+    assert trk.right.led.task is None
+
+
+class _EnvelopeNP:
+    def __init__(self):
+        self.n = 6
+        self.data = [(0, 0, 0)] * 6
+        self.frames = []
+
+    def __setitem__(self, i, value):
+        self.data[i] = value
+
+    def __getitem__(self, i):
+        return self.data[i]
+
+    def write(self):
+        self.frames.append(tuple(self.data))
+
+
+class _PeakLed:
+    def __init__(self, index, rgb):
+        self.led_index = index
+        self.r_upper_calibrated = rgb[0] * 1023 / 255
+        self.g_upper_calibrated = rgb[1] * 1023 / 255
+        self.b_upper_calibrated = rgb[2] * 1023 / 255
+
+
+async def test_activity_envelope_snaps_holds_and_falls():
+    sleeps = []
+
+    async def _sleep_ms(n):
+        sleeps.append(int(n))
+
+    np = _EnvelopeNP()
+    led = _PeakLed(0, (255, 0, 0))
+    with patch("main.asyncio.sleep_ms", _sleep_ms, create=True):
+        await activity_wake_envelope(np, [led])
+    assert sleeps[0] == 1000
+    assert len(sleeps) == 129
+    assert sum(sleeps[1:]) == 3000
+    assert np.frames[0][0] == (255, 0, 0)
+    assert np.frames[0][1:] == ((0, 0, 0),) * 5
+    assert np.frames[-1][0] == (0, 0, 0)
+    assert "async_do_connect" not in activity_wake_envelope.__code__.co_names
+
+
+async def test_tracking_off_reflashes_when_the_face_changes():
+    cfg = make_fake_config()
+    cfg.running["settings"]["active"] = False
+    trk = make_fake_tracker()
+    active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
+    active.face_obj = trk.front
+    active._mpu = MagicMock()
+    clock = _SettleClock()
+    reads = {"n": 0}
+    seen = []
+
+    def _read(*_a, **_k):
+        reads["n"] += 1
+        name = "front" if reads["n"] <= 1 else "right"
+        return ((0.0, 1.0, 0.0), name)
+
+    async def _blink(*_a, **kwargs):
+        assert kwargs.get("cycles") == 4
+        seen.append(kwargs.get("face"))
+        clock.ms += 800
+
+    async def _sleep_ms(n):
+        clock.ms += int(n)
+
+    with (
+        patch("main._read_mpu_settle", side_effect=_read),
+        patch("main.blink_tracking_off", _blink),
+        patch("main.async_do_connect", new_callable=AsyncMock) as connect,
+        patch("main.asyncio.sleep_ms", _sleep_ms, create=True),
+        patch.object(main.time, "ticks_ms", clock.ticks_ms),
+        patch.object(main.time, "ticks_diff", clock.ticks_diff),
+        patch.object(main.time, "ticks_add", clock.ticks_add),
+    ):
+        await active.show_tracking_off_led()
+    connect.assert_not_called()
+    assert seen == ["front", "right"]
+    assert "top" not in seen
+
+
+class _IndicatorReturned(Exception):
+    pass
+
+
+async def test_turn_during_settle_does_not_deep_sleep():
+    """A face change during settle follows that face. It does not by itself skip sleep."""
+    cfg = make_fake_config()
+    trk = make_fake_tracker()
+    trk.front.activity_id = "act-front"
+    trk.right.activity_id = "act-right"
+    main.config = cfg
+    main.tracker = trk
+    main.np_obj = make_fake_np()
+    main.np_vcc = MagicMock()
+    main.adc_vin = make_fake_adc()
+    main.TOKEN = "dev"
+    main.HEADERS = {}
+    main.scheduler_wd = MagicMock()
+    shows = {"n": 0}
+    post = asyncio.create_task(asyncio.sleep(3600))
+
+    async def _show(self):
+        shows["n"] += 1
+        self._radio_task = post
+        if shows["n"] >= 2:
+            raise _IndicatorReturned()
+
+    samples = [((0.0, 1.0, 0.0), "front")] * 2 + [((0.0, 0.0, -1.0), "right")] * 3
+    with (
+        patch.object(main, "reset_cause", return_value=main.DEEPSLEEP_RESET),
+        patch("main.prepare_for_deep_sleep", new_callable=AsyncMock),
+        patch("main.deepsleep"),
+        patch("main.wait_for_connection", new_callable=AsyncMock, return_value=False),
+        patch("main.async_do_connect", new_callable=AsyncMock, return_value=False),
+        patch.object(ActiveFSM, "show_face_indicator", _show),
+        patch.object(ActiveFSM, "_kick_live_preview", lambda self, face: None),
+        _patch_settle_hw(samples=samples, hint_fresh=True),
+    ):
+        try:
+            await main.main()
+        except _IndicatorReturned:
+            pass
+        still_running = post.cancelled() is False
+        post.cancel()
+        with suppress(asyncio.CancelledError, Exception):
+            await post
+    assert shows["n"] == 1
+    assert still_running is True
+
+
+def _arm_awake(cfg, trk):
+    main.config = cfg
+    main.tracker = trk
+    main.np_obj = make_fake_np()
+    main.np_vcc = MagicMock()
+    main.adc_vin = make_fake_adc()
+    main.TOKEN = "dev"
+    main.HEADERS = {}
+    main.scheduler_wd = MagicMock()
+
+
+async def _run_awake(show, samples=None, wake=None, read=None):
+    """Run one deep-sleep wake. Return (prep, deepsleep)."""
+    prep = AsyncMock()
+    ds = MagicMock()
+    with (
+        patch.object(main, "reset_cause", return_value=main.DEEPSLEEP_RESET),
+        patch("main.prepare_for_deep_sleep", prep),
+        patch("main.deepsleep", ds),
+        patch("main.wait_for_connection", new_callable=AsyncMock, return_value=False),
+        patch("main.async_do_connect", new_callable=AsyncMock, return_value=False),
+        patch("main.sta_is_connected", return_value=False),
+        patch("main.read_battery_voltage", return_value={"adjusted_voltage_v": 3.7}),
+        patch("main.close_cloud_session", new_callable=AsyncMock),
+        patch.object(ActiveFSM, "show_face_indicator", show),
+        patch.object(ActiveFSM, "_kick_live_preview", lambda self, face: None),
+        _patch_settle_hw(samples=samples, wake=wake, hint_fresh=True, read=read),
+    ):
+        try:
+            await main.main()
+        except _IndicatorReturned:
+            pass
+    return prep, ds
+
+
+async def test_turn_through_out_margin_does_not_deep_sleep():
+    """front, out_margin, then another activity face skips sleep. out_margin is not a commit."""
+    cfg = make_fake_config()
+    trk = make_fake_tracker()
+    trk.front.activity_id = "act-front"
+    trk.right.activity_id = "act-right"
+    _arm_awake(cfg, trk)
+    shows = {"n": 0}
+    post = asyncio.create_task(asyncio.sleep(3600))
+
+    async def _show(self):
+        shows["n"] += 1
+        self._radio_task = post
+        if shows["n"] >= 2:
+            raise _IndicatorReturned()
+
+    samples = [
+        ((0.0, 1.0, 0.0), "front"),
+        ((0.0, 0.0, 0.0), "out_margin"),
+        ((0.0, 0.0, -1.0), "right"),
+    ]
+    try:
+        prep, ds = await _run_awake(_show, samples=samples)
+        still_running = post.cancelled() is False
+    finally:
+        post.cancel()
+        with suppress(asyncio.CancelledError, Exception):
+            await post
+    assert shows["n"] == 1
+    assert still_running is True
+
+
+async def test_out_margin_does_not_start_tracking():
+    cfg = make_fake_config()
+    trk = make_fake_tracker()
+    _quiet_track_led(trk.out_margin.led)
+    active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
+    active.face_obj = trk.out_margin
+    started = AsyncMock()
+    trk.start_tracking = started
+    with (
+        patch("main.wdt_feed"),
+        patch("main.wake_reason", return_value=0),
+        patch("main.asyncio.sleep_ms", new_callable=AsyncMock, create=True),
+    ):
+        await active.start_tracking()
+    started.assert_not_called()
+
+
+async def test_settle_through_out_margin_to_other_face_turns():
+    cfg = make_fake_config()
+    trk = make_fake_tracker()
+    trk.front.activity_id = "act-front"
+    trk.right.activity_id = "act-right"
+    active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
+    samples = [
+        ((0.0, 1.0, 0.0), "front"),
+        ((0.0, 0.0, 0.0), "out_margin"),
+        ((0.0, 0.0, -1.0), "right"),
+    ]
+    with _patch_settle_hw(samples=samples):
+        await active.settle_face()
+    assert active._turn is False
+    assert active.face_obj is trk.right
+
+
+async def test_turn_during_confirm_blink_does_not_deep_sleep():
+    """A new face held through the confirm blink skips sleep and keeps a live POST."""
+    cfg = make_fake_config()
+    trk = make_fake_tracker()
+    trk.front.activity_id = "act-front"
+    trk.right.activity_id = "act-right"
+    _quiet_track_led(trk.front.led)
+    _arm_awake(cfg, trk)
+    shows = {"n": 0}
+    phase = {"blink": False}
+    settles = {"n": 0}
+    post = asyncio.create_task(asyncio.sleep(3600))
+    real_settle = ActiveFSM.settle_face
+
+    async def _blink():
+        phase["blink"] = True
+        started = main.time.ticks_ms()
+        # Stay up past the 400 ms sample. Ending on that tick lets the task
+        # finish before the hold is read.
+        while main.time.ticks_diff(main.time.ticks_ms(), started) < 800:
+            await asyncio.sleep(0)
+
+    trk.front.led.blinking_effect = _blink
+
+    async def _settle(self):
+        settles["n"] += 1
+        if settles["n"] >= 2:
+            raise _IndicatorReturned()
+        await real_settle(self)
+
+    async def _show(self):
+        shows["n"] += 1
+        self._radio_task = post
+
+    def _read():
+        name = "right" if phase["blink"] else "front"
+        accel = (0.0, 0.0, -1.0) if phase["blink"] else (0.0, 1.0, 0.0)
+        return (accel, name)
+
+    try:
+        with patch.object(ActiveFSM, "settle_face", _settle):
+            prep, _ds = await _run_awake(_show, wake=main.PIN_WAKE, read=_read)
+        still_running = post.cancelled() is False
+    finally:
+        post.cancel()
+        with suppress(asyncio.CancelledError, Exception):
+            await post
+    assert phase["blink"] is True
+    assert shows["n"] == 1
+    assert still_running is True
+    prep.assert_not_called()
+
+
+async def test_flips_through_margin_during_blink_stay_awake():
+    """Changing faces during the blink, including through the margin, must not sleep.
+
+    Sleeping here is what plays the all-face solid on the next pickup. The blink
+    task has to finish. A return to the opened face clears the latch.
+    """
+    cfg = make_fake_config()
+    trk = make_fake_tracker()
+    trk.front.activity_id = "act-front"
+    trk.right.activity_id = "act-right"
+    trk.left.activity_id = "act-left"
+    trk.back.activity_id = "act-back"
+    _quiet_track_led(trk.front.led)
+    _arm_awake(cfg, trk)
+    shows = {"n": 0}
+    phase = {"blink": False, "i": 0, "cancelled": False}
+    settles = {"n": 0}
+    names = ("right", "out_margin", "left", "out_margin", "back", "out_margin")
+    post = asyncio.create_task(asyncio.sleep(3600))
+    real_settle = ActiveFSM.settle_face
+
+    async def _blink():
+        phase["blink"] = True
+        started = main.time.ticks_ms()
+        try:
+            while main.time.ticks_diff(main.time.ticks_ms(), started) < 600:
+                await asyncio.sleep(0)
+        except asyncio.CancelledError:
+            phase["cancelled"] = True
+            raise
+
+    trk.front.led.blinking_effect = _blink
+
+    async def _settle(self):
+        settles["n"] += 1
+        if settles["n"] >= 2:
+            raise _IndicatorReturned()
+        await real_settle(self)
+
+    async def _show(self):
+        shows["n"] += 1
+        self._radio_task = post
+
+    def _read():
+        if not phase["blink"]:
+            return ((0.0, 1.0, 0.0), "front")
+        name = names[phase["i"] % len(names)]
+        phase["i"] += 1
+        return ((0.0, 0.0, -1.0), name)
+
+    try:
+        with patch.object(ActiveFSM, "settle_face", _settle):
+            prep, _ds = await _run_awake(_show, wake=main.PIN_WAKE, read=_read)
+        still_running = post.cancelled() is False
+    finally:
+        post.cancel()
+        with suppress(asyncio.CancelledError, Exception):
+            await post
+    assert phase["blink"] is True
+    assert phase["cancelled"] is False
+    assert phase["i"] > 1
+    assert shows["n"] == 1
+    assert still_running is True
+    prep.assert_not_called()
+
+
+async def test_blink_blip_back_to_origin_still_sleeps():
+    """One sample off the opened face, then back, is not a turn."""
+    cfg = make_fake_config()
+    trk = make_fake_tracker()
+    trk.front.activity_id = "act-front"
+    trk.right.activity_id = "act-right"
+    _quiet_track_led(trk.front.led)
+    _arm_awake(cfg, trk)
+    shows = {"n": 0}
+    phase = {"blink": False, "n": 0}
+    post = asyncio.create_task(asyncio.sleep(3600))
+
+    async def _blink():
+        phase["blink"] = True
+        started = main.time.ticks_ms()
+        while main.time.ticks_diff(main.time.ticks_ms(), started) < 400:
+            await asyncio.sleep(0)
+
+    trk.front.led.blinking_effect = _blink
+
+    async def _show(self):
+        shows["n"] += 1
+        self._radio_task = post
+
+    def _read():
+        if not phase["blink"]:
+            return ((0.0, 1.0, 0.0), "front")
+        phase["n"] += 1
+        if phase["n"] == 1:
+            return ((0.0, 0.0, -1.0), "right")
+        return ((0.0, 1.0, 0.0), "front")
+
+    try:
+        prep, _ds = await _run_awake(_show, wake=main.PIN_WAKE, read=_read)
+    finally:
+        post.cancel()
+        with suppress(asyncio.CancelledError, Exception):
+            await post
+    assert shows["n"] == 1
+    prep.assert_awaited()
+
+
+async def test_turn_during_timer_fade_does_not_deep_sleep():
+    """A new face held 400 ms in the self-wake blink posts that session and stays awake."""
+    cfg = make_fake_config()
+    trk = make_fake_tracker()
+    trk.front.activity_id = "act-front"
+    trk.right.activity_id = "act-right"
+    _quiet_track_led(trk.front.led)
+    _quiet_track_led(trk.right.led)
+    _arm_awake(cfg, trk)
+    shows = {"n": 0}
+    phase = {"blink": False, "held": 0, "face": None, "turn": False}
+    settles = {"n": 0}
+    post = asyncio.create_task(asyncio.sleep(3600))
+    real_one = ActiveFSM._one_blink
+    real_settle = ActiveFSM.settle_face
+
+    async def _one(self, origin, total_ms):
+        phase["blink"] = True
+        started = main.time.ticks_ms()
+        await real_one(self, origin, total_ms)
+        phase["held"] = main.time.ticks_diff(main.time.ticks_ms(), started)
+        phase["face"] = getattr(self.face_obj, "orientation", None)
+        phase["turn"] = self._turn
+
+    async def _settle(self):
+        settles["n"] += 1
+        if settles["n"] >= 2:
+            raise _IndicatorReturned()
+        await real_settle(self)
+
+    async def _show(self):
+        shows["n"] += 1
+        self._radio_task = post
+
+    def _read():
+        name = "right" if phase["blink"] else "front"
+        accel = (0.0, 0.0, -1.0) if phase["blink"] else (0.0, 1.0, 0.0)
+        return (accel, name)
+
+    try:
+        with (
+            patch.object(ActiveFSM, "_one_blink", _one),
+            patch.object(ActiveFSM, "settle_face", _settle),
+        ):
+            prep, _ds = await _run_awake(_show, wake=0, read=_read)
+        still_running = post.cancelled() is False
+    finally:
+        post.cancel()
+        with suppress(asyncio.CancelledError, Exception):
+            await post
+    assert phase["blink"] is True
+    assert phase["held"] >= 400
+    assert phase["turn"] is True
+    assert phase["face"] == "front"
+    assert shows["n"] == 1
+    assert still_running is True
+    prep.assert_not_called()
+
+
+async def _run_post_face(samples, state=None, until_sleep=False):
+    """Upload yields while the face watch samples. until_sleep runs the cap."""
+    if state is None:
+        state = ActiveFSM.S_UPLOAD_NEEDED
+    cfg = make_fake_config()
+    trk = make_fake_tracker()
+    trk.front.activity_id = "act-front"
+    trk.right.activity_id = "act-right"
+    _quiet_track_led(trk.front.led)
+    _quiet_track_led(trk.right.led)
+    _arm_awake(cfg, trk)
+    clock = _SettleClock()
+    seq = list(samples)
+    info = {
+        "runs": 0,
+        "upload": False,
+        "uploads": 0,
+        "cancelled": False,
+        "turn": False,
+        "turn_at": None,
+        "first_at": None,
+        "turn_at_replay": None,
+        "state": None,
+        "entries": [],
+        "holds": [],
+        "prep_args": [],
+    }
+    mpu = MagicMock()
+    watch_at_sleep = []
+
+    async def _active_run(self):
+        info["runs"] += 1
+        info["fsm"] = self
+        if info["runs"] > 9:
+            raise _IndicatorReturned()
+        if info["runs"] >= 2:
+            # Replay must reach settle with the turn already cleared.
+            info["entries"].append((self.state, self._turn))
+            info["state"] = self.state
+            info["turn_at_replay"] = self._turn
+            if not until_sleep:
+                raise _IndicatorReturned()
+        self._mpu = mpu
+        self.face_obj = trk.front
+        self.need_upload = True
+        self.state = state
+        return {
+            "sleep_ms": 18_000,
+            "need_upload": True,
+            "face_obj": self.face_obj,
+            "ap_mode": False,
+            "softap_hold": False,
+        }
+
+    async def _do_upload(self):
+        try:
+            start = clock.ms
+            mark = None
+            for _ in range(80):
+                await asyncio.sleep(0)
+                if info["fsm"]._turn and mark is None:
+                    mark = clock.ms
+                    if info["turn_at"] is None:
+                        info["turn_at"] = mark
+                if info["fsm"]._turn or clock.ms - start >= 700:
+                    break
+            if mark is not None:
+                info["holds"].append(mark - start)
+            info["turn"] = bool(info["fsm"]._turn)
+            info["upload"] = True
+            info["uploads"] += 1
+        except asyncio.CancelledError:
+            info["cancelled"] = True
+            raise
+
+    def _read(*_a, **_k):
+        clock.ms += 100
+        name = seq.pop(0) if seq else "front"
+        if name not in (None, "front", "out_margin", "unknown") and info["first_at"] is None:
+            info["first_at"] = clock.ms
+        return ((0.0, 1.0, 0.0), name)
+
+    async def _sleep_ms(_n):
+        await asyncio.sleep(0)
+
+    async def _prep(*a, **_k):
+        info["prep_args"].append(a)
+        alive = False
+        for task in asyncio.all_tasks():
+            coro = task.get_coro()
+            if getattr(coro, "__name__", "") == "_face_watch" and not task.done():
+                alive = True
+        watch_at_sleep.append(alive)
+
+    shown = []
+    real_show = ActiveFSM._show_only
+
+    def _show(self, face_name):
+        shown.append(face_name)
+        return real_show(self, face_name)
+
+    with (
+        patch.object(ActiveFSM, "run", _active_run),
+        patch.object(UploadFSM, "do_upload", _do_upload),
+        patch.object(ActiveFSM, "_show_only", _show),
+        patch("main.prepare_for_deep_sleep", _prep),
+        patch("main.deepsleep"),
+        patch("main.close_cloud_session", new_callable=AsyncMock),
+        patch("main._read_mpu_settle", side_effect=_read),
+        patch("main.wdt_feed"),
+        patch("main.asyncio.sleep_ms", _sleep_ms, create=True),
+        patch.object(main.time, "ticks_ms", clock.ticks_ms),
+        patch.object(main.time, "ticks_diff", clock.ticks_diff),
+        patch.object(main.time, "ticks_add", clock.ticks_add),
+    ):
+        try:
+            await main._run_active_then_upload()
+        except _IndicatorReturned:
+            pass
+    info["shown"] = shown
+    info["prep"] = len(watch_at_sleep)
+    info["watch_at_sleep"] = watch_at_sleep
+    info["clock"] = clock.ms
+    return info
+
+
+async def test_post_stable_face_sets_turn_without_cancelling_upload():
+    """A face that stays new through the post sets the turn and lets upload finish."""
+    info = await _run_post_face(["right"] * 30)
+    assert info["upload"] is True
+    assert info["cancelled"] is False
+    assert info["turn"] is True
+    assert info["first_at"] is not None
+    assert info["turn_at"] - info["first_at"] >= 400
+    assert info["shown"] == ["right"]
+    assert info["runs"] == 2
+    assert info["state"] == "FACE_SETTLE"
+    assert info["turn_at_replay"] is False
+    assert info["prep"] == 0
+
+
+async def test_post_face_blip_does_not_set_turn():
+    """One new sample during the post is noise. Sleep still runs once."""
+    info = await _run_post_face(["right"])
+    assert info["upload"] is True
+    assert info["cancelled"] is False
+    assert info["clock"] >= 400
+    assert info["turn"] is False
+    assert info["shown"] == []
+    assert info["runs"] == 1
+    assert info["prep"] == 1
+    assert info["watch_at_sleep"] == [False]
+
+
+async def test_post_face_four_samples_do_not_set_turn():
+    """Four samples span 300 ms from the first. That is not a 400 ms hold."""
+    info = await _run_post_face(["right", "right", "right", "right"])
+    assert info["upload"] is True
+    assert info["cancelled"] is False
+    assert info["turn"] is False
+    assert info["shown"] == []
+    assert info["runs"] == 1
+    assert info["prep"] == 1
+    assert info["watch_at_sleep"] == [False]
+
+
+async def test_post_face_burst_under_400ms_does_not_set_turn():
+    """Three samples of a new face are still under the 400 ms hold."""
+    info = await _run_post_face(["right", "right", "right"])
+    assert info["upload"] is True
+    assert info["cancelled"] is False
+    assert info["clock"] >= 700
+    assert info["turn"] is False
+    assert info["turn_at"] is None
+    assert info["shown"] == []
+    assert info["runs"] == 1
+    assert info["prep"] == 1
+    assert info["watch_at_sleep"] == [False]
+
+
+async def test_post_turn_while_state_is_stop_face_check():
+    """The post follow does not depend on the FSM having reached UPLOAD_NEEDED."""
+    info = await _run_post_face(
+        ["right"] * 30, state=ActiveFSM.S_STOP_FACE_CHECK
+    )
+    assert info["upload"] is True
+    assert info["cancelled"] is False
+    assert info["turn"] is True
+    assert info["turn_at"] >= 400
+    assert info["shown"] == ["right"]
+    assert info["runs"] == 2
+    assert info["state"] == "FACE_SETTLE"
+    assert info["turn_at_replay"] is False
+    assert info["prep"] == 0
+
+
+async def test_ninth_turn_does_not_skip_sleep():
+    """Eight stable post turns return to settle. The next one sleeps 18 s."""
+    info = await _run_post_face(["right"] * 300, until_sleep=True)
+    assert info["cancelled"] is False
+    assert info["uploads"] == 9
+    assert info["runs"] == 9
+    assert info["entries"] == [("FACE_SETTLE", False)] * 8
+    assert info["holds"] == [h for h in info["holds"] if h >= 400]
+    assert len(info["holds"]) == 9
+    assert info["prep"] == 1
+    assert info["prep_args"][0][2] == 18_000
+    assert info["watch_at_sleep"] == [False]
+
+
+async def _yield_sleep(*_args, **_kwargs):
+    """Let the blink task run. AsyncMock sleep never yields, so the wait never ends."""
+    await _REAL_ASYNCIO_SLEEP(0)
+
+
+async def test_stop_pose_plays_blink_count_and_stops():
+    cfg = make_fake_config()
+    trk = make_fake_tracker()
+    cut = trk.front_cutout
+    cut.stop_face = True
+    _quiet_track_led(cut.led)
+    cut.led.triad_led = AsyncMock()
+    active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
+    active.face_obj = cut
+    active._mpu = MagicMock()
+    trk.set_active_face("")
+    with (
+        patch("main.esp32.wake_on_ext0"),
+        patch("main.read_battery_voltage", return_value={"adjusted_voltage_v": 3.7}),
+        patch("main.clear_ap_cooldown"),
+        patch("main.wdt_feed"),
+        patch("main.asyncio.sleep", new=_yield_sleep),
+    ):
+        await active.detect_face()
+    cut.led.triad_led.assert_not_called()
+    cut.led.active.assert_not_called()
+    cut.led.blinking_effect.assert_awaited()
+    assert cut.led.cycles == 2
+    assert cut.led.duration_ms == 1548
+    assert cut.led.task is None
+
+    _quiet_track_led(cut.led)
+    trk.set_active_face("front_cutout")
+    with (
+        patch("main.esp32.wake_on_ext0"),
+        patch("main.read_battery_voltage", return_value={"adjusted_voltage_v": 3.7}),
+        patch("main.clear_ap_cooldown"),
+        patch("main.wdt_feed"),
+        patch("main.asyncio.sleep", new=_yield_sleep),
+    ):
+        await active.detect_face()
+    assert cut.led.cycles == 1
+    assert cut.led.task is None
+
+
+def test_quiet_wake_keeps_18s_sleep():
+    cfg = make_fake_config()
+    cfg.running["settings"]["orientation_check_frequency"] = 18
+    trk = make_fake_tracker()
+    active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
+    assert active.sleep_ms == 18 * 1000
 
 
 # ------------------------------------------------------------------
@@ -1431,15 +2445,15 @@ if __name__ == "__main__":
     )
     results.append(
         _run_test(
-            "test_activefsm_settle_commits_assigned_face_after_fifty_samples",
-            test_activefsm_settle_commits_assigned_face_after_fifty_samples,
+            "test_activefsm_settle_commits_assigned_face_after_still_hold",
+            test_activefsm_settle_commits_assigned_face_after_still_hold,
             is_async=True,
         )
     )
     results.append(
         _run_test(
-            "test_activefsm_settle_rotation_switches_preview_led",
-            test_activefsm_settle_rotation_switches_preview_led,
+            "test_activefsm_settle_face_change_follows_the_new_face",
+            test_activefsm_settle_face_change_follows_the_new_face,
             is_async=True,
         )
     )
@@ -1466,8 +2480,54 @@ if __name__ == "__main__":
     )
     results.append(
         _run_test(
+            "test_settle_face_reuses_existing_mpu",
+            test_settle_face_reuses_existing_mpu,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_settle_face_inits_mpu_when_missing",
+            test_settle_face_inits_mpu_when_missing,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_face_watch_ignores_indicator_and_margin",
+            test_face_watch_ignores_indicator_and_margin,
+        )
+    )
+    results.append(
+        _run_test(
             "test_apply_remote_config_stores_active",
             test_apply_remote_config_stores_active,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_apply_remote_config_stores_stop_cap_and_clears_an_omitted_one",
+            test_apply_remote_config_stores_stop_cap_and_clears_an_omitted_one,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_failed_config_get_keeps_the_stored_cap",
+            test_failed_config_get_keeps_the_stored_cap,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_stop_face_cap_raises_ceiling_when_unplugged",
+            test_stop_face_cap_raises_ceiling_when_unplugged,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_stop_face_cap_stays_15_min_on_usb_or_tracking_off",
+            test_stop_face_cap_stays_15_min_on_usb_or_tracking_off,
+            is_async=True,
         )
     )
     results.append(
@@ -1521,8 +2581,8 @@ if __name__ == "__main__":
     )
     results.append(
         _run_test(
-            "test_hint_fresh_pin_wake_starts_connect_during_indicator",
-            test_hint_fresh_pin_wake_starts_connect_during_indicator,
+            "test_hint_fresh_pin_wake_starts_connect_after_envelope",
+            test_hint_fresh_pin_wake_starts_connect_after_envelope,
             is_async=True,
         )
     )
@@ -1596,9 +2656,148 @@ if __name__ == "__main__":
     )
     results.append(
         _run_test(
-            "test_start_tracking_clears_preview_then_blinks",
-            test_start_tracking_clears_preview_then_blinks,
+            "test_start_tracking_timer_fades_once_without_hold",
+            test_start_tracking_timer_fades_once_without_hold,
             is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_activity_start_restores_base_sleep_after_stop",
+            test_activity_start_restores_base_sleep_after_stop,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_start_tracking_motion_hold_then_one_or_two_blinks",
+            test_start_tracking_motion_hold_then_one_or_two_blinks,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_activity_envelope_snaps_holds_and_falls",
+            test_activity_envelope_snaps_holds_and_falls,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_tracking_off_reflashes_when_the_face_changes",
+            test_tracking_off_reflashes_when_the_face_changes,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_turn_during_settle_does_not_deep_sleep",
+            test_turn_during_settle_does_not_deep_sleep,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_turn_through_out_margin_does_not_deep_sleep",
+            test_turn_through_out_margin_does_not_deep_sleep,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_out_margin_does_not_start_tracking",
+            test_out_margin_does_not_start_tracking,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_settle_through_out_margin_to_other_face_turns",
+            test_settle_through_out_margin_to_other_face_turns,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_turn_during_confirm_blink_does_not_deep_sleep",
+            test_turn_during_confirm_blink_does_not_deep_sleep,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_flips_through_margin_during_blink_stay_awake",
+            test_flips_through_margin_during_blink_stay_awake,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_blink_blip_back_to_origin_still_sleeps",
+            test_blink_blip_back_to_origin_still_sleeps,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_turn_during_timer_fade_does_not_deep_sleep",
+            test_turn_during_timer_fade_does_not_deep_sleep,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_post_stable_face_sets_turn_without_cancelling_upload",
+            test_post_stable_face_sets_turn_without_cancelling_upload,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_post_face_blip_does_not_set_turn",
+            test_post_face_blip_does_not_set_turn,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_post_face_burst_under_400ms_does_not_set_turn",
+            test_post_face_burst_under_400ms_does_not_set_turn,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_post_face_four_samples_do_not_set_turn",
+            test_post_face_four_samples_do_not_set_turn,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_post_turn_while_state_is_stop_face_check",
+            test_post_turn_while_state_is_stop_face_check,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_ninth_turn_does_not_skip_sleep",
+            test_ninth_turn_does_not_skip_sleep,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_stop_pose_plays_blink_count_and_stops",
+            test_stop_pose_plays_blink_count_and_stops,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_quiet_wake_keeps_18s_sleep",
+            test_quiet_wake_keeps_18s_sleep,
         )
     )
     results.append(

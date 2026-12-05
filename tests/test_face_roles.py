@@ -216,13 +216,6 @@ def _boot_main():
         esp32.wake_on_gpio = MagicMock()
     if not hasattr(esp32, "WAKEUP_ANY_HIGH"):
         esp32.WAKEUP_ANY_HIGH = 1
-    for mod_name, cls in (("bma400", "BMA400"), ("bq21061", "BQ21061"), ("bq27427", "BQ27427")):
-        try:
-            mod = __import__(mod_name)
-        except Exception:
-            continue
-        if hasattr(mod, cls):
-            setattr(mod, cls, MagicMock(return_value=MagicMock()))
     import main
 
     return main
@@ -356,20 +349,9 @@ def test_portal_constructs_tracker_after_wlan_not_in_run():
     assert "'back_cutout'" not in show
 
 
-def test_ota_skips_superseded_version_when_applied_is_empty():
-    tracker = SimpleNamespace(running={"ota_applied_version": ""})
-    config = SimpleNamespace(
-        running={
-            "settings": {
-                "ota_enabled": True,
-                "ota_address": "https://api.flipbuddy.app/v1/api/sensor/ota/",
-                "ota_version": pairing.OTA_SUPERSEDED_VERSIONS[0],
-            }
-        }
-    )
-    addr, skip = pairing.ota_should_install(tracker, config)
-    assert addr is None
-    assert skip == "superseded by this image"
+def test_radio_install_decision_is_not_on_device():
+    assert not hasattr(pairing, "ota_should_install")
+    assert not hasattr(pairing, "OTA_SUPERSEDED_VERSIONS")
 
 
 def test_min_duration_floor_stays_60():

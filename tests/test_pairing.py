@@ -1,21 +1,21 @@
-"""Host tests for pairing helpers (v0.2.5-stop)."""
+"""Host tests for pairing helpers (v0.3.1)."""
 
 import importlib.util
 import json
 import types
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import credentials
 import pairing
 from http import HttpAuthError, http_result_for_status, is_http_auth_error
 from pairing_portal import PairingPortal, generate_pairing_html, parse_pair_form
 from rgb import set_all_pixels
-from settings import IDENTIFY_GREEN, OTA_APP_MAX
+from settings import IDENTIFY_GREEN
 
 
 def test_firmware_version():
-    assert pairing.FIRMWARE_VERSION == "0.2.5-stop"
+    assert pairing.FIRMWARE_VERSION == "0.3.1"
 
 
 def test_claim_url_default_is_production_v1():
@@ -77,158 +77,32 @@ def test_recover_after_401_already_cleared_does_not_save():
     assert cfg.saved is False
 
 
-def test_ota_skips_while_pairing_identify():
-    cfg = types.SimpleNamespace(
-        running={
-            "settings": {
-                "ota_enabled": True,
-                "pairing_identify": True,
-                "ota_address": "https://api.flipbuddy.app/v1/api/sensor/ota/",
-            }
-        }
-    )
-    trk = types.SimpleNamespace(running={})
-    addr, skip = pairing.ota_should_install(trk, cfg)
-    assert addr is None
-    assert skip == "pairing_identify"
-
-
-def test_ota_enabled_false_skips():
-    trk = types.SimpleNamespace(
-        running={
-            "ota_address": "https://api.flipbuddy.app/mip/pkg",
-            "raw_config": {"settings": {"ota_enabled": True}},
-        }
-    )
-    cfg = types.SimpleNamespace(running={"settings": {"ota_enabled": False}})
-    addr, skip = pairing.ota_should_install(trk, cfg)
-    assert addr is None
-    assert skip == "ota_enabled is false"
-
-
-def test_ota_missing_address_skips():
-    trk = types.SimpleNamespace(
-        running={"raw_config": {"settings": {"ota_enabled": True}}}
-    )
-    cfg = types.SimpleNamespace(running={"settings": {"ota_enabled": True}})
-    addr, skip = pairing.ota_should_install(trk, cfg)
-    assert addr is None
-    assert skip == "no ota_address"
-    empty = types.SimpleNamespace(
-        running={
-            "ota_address": "",
-            "raw_config": {"settings": {"ota_enabled": True}},
-        }
-    )
-    addr, skip = pairing.ota_should_install(empty, cfg)
-    assert addr is None
-    assert skip == "no ota_address"
-
-
-def test_ota_rejects_non_allowlisted_address():
-    cfg = types.SimpleNamespace(running={"settings": {"ota_enabled": True}})
-    trk = types.SimpleNamespace(
-        running={"ota_address": "https://evil.example/mip/pkg"}
-    )
-    addr, skip = pairing.ota_should_install(trk, cfg)
-    assert addr is None
-    assert skip == "address not allowlisted"
-    assert pairing.ota_address_allowed("http://api.flipbuddy.app/pkg") is False
-    assert pairing.ota_address_allowed("https://api.flipbuddy.app/v2/api/sensor/ota/") is True
+def test_radio_install_is_gone():
+    """USB flashing stays. This image does not choose or fetch a radio install."""
+    src = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")
+    assert "ota_weekly_check" not in src
+    assert "OTA skipped" not in src
+    assert "assembled cubes" not in src
+    upload = src.split("async def do_upload", 1)[1].split("async def ", 1)[0]
+    assert "ota_weekly_check" not in upload
+    assert "set_boot" not in upload
+    for name in (
+        "ota_settings_enabled",
+        "ota_address_allowed",
+        "ota_settings_blob",
+        "ota_interval_days",
+        "ota_interval_skip",
+        "ota_should_install",
+        "ota_header_is_app",
+        "ota_header_for_this_chip",
+        "OTA_SUPERSEDED_VERSIONS",
+    ):
+        assert not hasattr(pairing, name), name
+    assert pairing.pairing_identify_on(types.SimpleNamespace(running={"settings": {}})) is False
 
 
 def test_pairing_stack_not_frozen_when_sources_on_fs():
     assert pairing.pairing_stack_frozen() is False
-
-
-def test_ota_skips_frozen_pairing_stack(monkeypatch):
-    cfg = types.SimpleNamespace(
-        running={
-            "settings": {
-                "ota_enabled": True,
-                "ota_address": "https://api.flipbuddy.app/v2/api/sensor/ota/",
-                "ota_kind": "overlay",
-            }
-        }
-    )
-    trk = types.SimpleNamespace(running={})
-    monkeypatch.setattr(pairing, "pairing_stack_frozen", lambda: True)
-    addr, skip = pairing.ota_should_install(trk, cfg)
-    assert addr is None
-    assert "frozen" in skip
-
-
-def test_ota_uses_settings_address():
-    cfg = types.SimpleNamespace(
-        running={
-            "settings": {
-                "ota_enabled": True,
-                "ota_address": "https://api.flipbuddy.app/v2/api/sensor/ota/",
-                "ota_version": "0.2.1",
-                "ota_kind": "overlay",
-            }
-        }
-    )
-    now = 1_800_000_000
-    trk = types.SimpleNamespace(
-        running={"ota_applied_version": "", "last_ota_check": now - 8 * 86400}
-    )
-    addr, skip = pairing.ota_should_install(trk, cfg, now=now)
-    assert skip is None
-    assert addr.endswith("/sensor/ota/")
-    trk.running["ota_applied_version"] = "0.2.1"
-    addr, skip = pairing.ota_should_install(trk, cfg, now=now)
-    assert addr is None
-    assert skip == "already applied"
-
-
-def test_ota_interval_skips_first_check_and_respects_days():
-    cfg = types.SimpleNamespace(
-        running={
-            "settings": {
-                "ota_enabled": True,
-                "ota_address": "https://api.flipbuddy.app/v2/api/sensor/ota/",
-                "ota_version": "0.2.1",
-            }
-        }
-    )
-    now = 1_800_000_000
-    fresh = types.SimpleNamespace(running={"ota_applied_version": ""})
-    addr, skip = pairing.ota_should_install(fresh, cfg, now=now)
-    assert addr is None
-    assert skip == "ota interval arm"
-    addr, skip = pairing.ota_should_install(fresh, cfg, now=0)
-    assert skip == "ota clock not set"
-    waiting = types.SimpleNamespace(
-        running={"ota_applied_version": "", "last_ota_check": now - 2 * 86400}
-    )
-    addr, skip = pairing.ota_should_install(waiting, cfg, now=now)
-    assert addr is None
-    assert skip == "ota interval not due"
-    due = types.SimpleNamespace(
-        running={"ota_applied_version": "", "last_ota_check": now - 8 * 86400}
-    )
-    addr, skip = pairing.ota_should_install(due, cfg, now=now)
-    assert skip is None
-    assert addr.endswith("/sensor/ota/")
-    cfg.running["settings"]["ota_frequency"] = 1
-    sooner = types.SimpleNamespace(
-        running={"ota_applied_version": "", "last_ota_check": now - 2 * 86400}
-    )
-    addr, skip = pairing.ota_should_install(sooner, cfg, now=now)
-    assert skip is None
-    assert pairing.ota_interval_days(cfg) == 1
-    cfg.running["settings"]["ota_frequency"] = 0
-    assert pairing.ota_interval_days(cfg) == 7
-
-
-def test_ota_weekly_check_only_from_upload_not_boot():
-    src = Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")
-    fetch = src.split("async def fetch_config", 1)[1].split("async def ", 1)[0]
-    assert "ota_weekly_check" not in fetch
-    assert src.count("await ota_weekly_check(") == 1
-    upload = src.split("async def do_upload", 1)[1].split("async def ", 1)[0]
-    assert "ota_weekly_check" in upload
 
 
 def test_main_does_not_import_pairing_at_module_level():
@@ -242,10 +116,8 @@ def test_main_does_not_import_pairing_at_module_level():
         assert code != "import pairing" and not code.startswith("import pairing,"), (
             f"module-level pairing import:{i}:{code}"
         )
-    assert "OTA skipped: open-source image" in src
-    body = src.split("async def ota_weekly_check", 1)[1].split("async def ", 1)[0]
-    assert "set_boot" not in body
-    assert "async_http_get" not in body
+    assert "ota_weekly_check" not in src
+    assert "set_boot" not in src
     assert "from pairing import pairing_identify_on" in src
 
 
@@ -475,26 +347,6 @@ def test_host_ensure_ignores_plaintext_file(tmp_path, monkeypatch):
     }
 
 
-def test_ota_header_is_app_rejects_bootloader_and_merged():
-    boot = bytes([0xE9, 0x03, 0x02, 0x2F]) + b"\x00" * 12
-    app = bytes([0xE9, 0x07, 0x02, 0x2F]) + b"\x00" * 12
-    assert pairing.ota_header_is_app(app) is True
-    assert pairing.ota_header_is_app(boot) is False
-    assert pairing.ota_header_is_app(b"\xff" * 16) is False
-    assert pairing.ota_header_is_app(b"") is False
-    assert pairing.ota_header_is_app(None) is False
-    s3 = bytearray(bytes([0xE9, 0x07, 0x02, 0x2F]) + b"\x00" * 16)
-    s3[12] = 9
-    c3 = bytearray(s3)
-    c3[12] = 5
-    assert pairing.ota_header_for_this_chip(bytes(s3), 9) is True
-    assert pairing.ota_header_for_this_chip(bytes(c3), 9) is False
-    assert pairing.ota_header_for_this_chip(bytes(s3[:4]), 9) is False
-    assert OTA_APP_MAX == 1769472
-    assert 1817552 > OTA_APP_MAX
-    assert 1752016 < OTA_APP_MAX
-
-
 def test_host_ensure_reuses_existing_json(tmp_path, monkeypatch, capsys):
     mod = _load_gen_ap_psk()
     (tmp_path / "ap_psk.json").write_text(
@@ -533,8 +385,47 @@ def test_identify_blink_once_on_boot_not_held_in_active():
     assert "IDENTIFY_GREEN" not in show
     assert "pairing_identify_blink_once" not in show
     helper = src.split("async def pairing_identify_blink_once", 1)[1].split("class BootFSM", 1)[0]
-    assert "range(4)" not in helper
-    assert 'set_all_pixels(np_obj, "#000000")' in helper
+    assert "sleep_ms(400)" not in helper
+    assert "np_vcc.on()" in helper
+    assert "charger" not in helper
+    import asyncio
+    import sys
+    import types
+
+    if "ntptime" not in sys.modules:
+        nt = types.ModuleType("ntptime")
+        nt.settime = lambda: None
+        sys.modules["ntptime"] = nt
+    import main
+    from settings import IDENTIFY_OFF_MS, IDENTIFY_ON_MS
+
+    sleeps = []
+    colors = []
+
+    class _Np:
+        n = 6
+
+        def __setitem__(self, _i, _v):
+            return None
+
+        def write(self):
+            return None
+
+    def _paint(_np, hex_code, intensity_level=None):
+        colors.append(hex_code)
+
+    async def _nap(ms):
+        sleeps.append(int(ms))
+
+    vcc = MagicMock()
+    with (
+        patch("main._nap_ms", _nap),
+        patch("main.set_all_pixels", _paint),
+    ):
+        asyncio.run(main.pairing_identify_blink_once(_Np(), vcc))
+    assert sleeps == [IDENTIFY_ON_MS, IDENTIFY_OFF_MS] * 4
+    assert colors == [IDENTIFY_GREEN, "#000000"] * 4
+    vcc.on.assert_called_once()
 
 
 def test_set_all_pixels_green():

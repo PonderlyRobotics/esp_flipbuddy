@@ -43,6 +43,7 @@ from network_helper import start_softap
 import rgb
 from rgb import show_softap_indicator
 from settings import (
+    dprint,
     AP_IP,
     AP_SSID,
     AP_SUBNET,
@@ -275,7 +276,7 @@ class ApModeFSM(BaseFSM):
             self._unlocked = True
             self._unlock_at_ms = time.ticks_ms()
             self._pin_attempts = 0
-            print("AP settings unlocked")
+            dprint("AP settings unlocked")
             return True, "Unlocked"
         self._pin_attempts += 1
         return False, "Wrong PIN (%d/%d)" % (self._pin_attempts, _MAX_PIN_ATTEMPTS)
@@ -322,10 +323,10 @@ class ApModeFSM(BaseFSM):
             self._led_test_busy = False
 
     async def start_ap(self):
-        print("Starting Access Point (SoftAP only)...")
+        dprint("Starting Access Point (SoftAP only)...")
         if self.existing_ap is not None:
             self.ap = self.existing_ap
-            print("Using pre-started SoftAP", self.ap.ifconfig())
+            dprint("Using pre-started SoftAP", self.ap.ifconfig())
         else:
             await asyncio.sleep_ms(50)
             gc.collect()
@@ -338,12 +339,12 @@ class ApModeFSM(BaseFSM):
                 settle_ms=300,
                 retries=3,
             )
-            print("Network config:", self.ap.ifconfig())
+            dprint("Network config:", self.ap.ifconfig())
 
         server = await asyncio.start_server(self.handle_http_connection, "0.0.0.0", 80)
         asyncio.create_task(server.wait_closed())
         asyncio.create_task(self.run_dns_server())
-        print("Servers started mem_free=", gc.mem_free())
+        dprint("Servers started mem_free=", gc.mem_free())
         self.show_softap_leds()
 
     def show_softap_leds(self):
@@ -379,7 +380,7 @@ class ApModeFSM(BaseFSM):
                 await writer.aclose()
                 return
             request_line = data.decode()
-            print("HTTP", request_line.strip())
+            dprint("HTTP", request_line.strip())
 
             headers = {}
             while True:
@@ -451,9 +452,9 @@ class ApModeFSM(BaseFSM):
             if run_led_after:
                 ok, msg = self.run_led_test()
                 self._set_flash(msg, ok=ok)
-                print("LED test:", msg)
+                dprint("LED test:", msg)
         except Exception as e:
-            print("HTTP error:", e)
+            dprint("HTTP error:", e)
             with suppress(BaseException):
                 await writer.aclose()
 
@@ -542,7 +543,7 @@ class ApModeFSM(BaseFSM):
         udps = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         udps.setblocking(False)
         udps.bind(("", 53))
-        print("DNS on :53")
+        dprint("DNS on :53")
         while True:
             try:
                 try:
@@ -555,7 +556,7 @@ class ApModeFSM(BaseFSM):
                 if response:
                     udps.sendto(response, addr)
             except Exception as e:
-                print("DNS error:", e)
+                dprint("DNS error:", e)
                 await asyncio.sleep(1)
         udps.close()
 

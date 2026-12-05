@@ -10,6 +10,7 @@ import os
 import ujson
 from esp32 import NVS
 from settings import (
+    dprint,
     ALLOWED_API_HOSTS,
     API_URL_FILE,
     AP_PSK_ALPHABET,
@@ -54,7 +55,7 @@ def _nvs_credentials_dict():
     except OSError:
         return {}
     except ValueError:
-        print("NVS credentials corrupt")
+        dprint("NVS credentials corrupt")
         return {}
 
 
@@ -92,30 +93,30 @@ def load_credentials():
     except OSError:
         file_data = None
     except ValueError as e:
-        print("credentials.json is not valid JSON:", e)
+        dprint("credentials.json is not valid JSON:", e)
         _remove_credentials_json()
         file_data = None
 
     if file_data is not None:
         nvs_data = _nvs_credentials_dict()
         if not isinstance(file_data, dict):
-            print("credentials.json is not an object - not migrating")
+            dprint("credentials.json is not an object - not migrating")
             _remove_credentials_json()
         else:
             file_data, dropped = _strip_house_wifi(file_data)
             if dropped:
-                print("credentials.json house Wi-Fi ignored (NVS / pairing only)")
+                dprint("credentials.json house Wi-Fi ignored (NVS / pairing only)")
             psk = file_data.get("ap_psk")
             if psk:
                 try:
                     store_ap_psk(str(psk))
                 except ValueError:
-                    print("credentials.json ap_psk is not a valid SoftAP password")
+                    dprint("credentials.json ap_psk is not a valid SoftAP password")
             keep_wifi = nvs_data.get("wifi")
             if not isinstance(keep_wifi, dict):
                 keep_wifi = None
             if file_data.get("device_id"):
-                print("Migrating credentials from file to NVS")
+                dprint("Migrating credentials from file to NVS")
                 nvs_data.update(file_data)
                 if keep_wifi:
                     nvs_data["wifi"] = keep_wifi
@@ -125,7 +126,7 @@ def load_credentials():
                 _write_to_nvs(nvs_data)
                 _remove_credentials_json()
                 return nvs_data
-            print("credentials.json missing device_id - not migrating identity")
+            dprint("credentials.json missing device_id - not migrating identity")
             _remove_credentials_json()
 
     data = _nvs_credentials_dict()
@@ -137,9 +138,9 @@ def load_credentials():
     ):
         return data
     if data:
-        print("NVS credentials incomplete (no device_id)")
+        dprint("NVS credentials incomplete (no device_id)")
         return None
-    print("No credentials found")
+    dprint("No credentials found")
     return None
 
 
@@ -156,7 +157,7 @@ def forget_account(keep_wifi=True):
     if not keep_wifi:
         data["wifi"] = {}
     _write_to_nvs(data)
-    print("Forget account: device_id/token/api_url/pin cleared; ap_psk kept")
+    dprint("Forget account: device_id/token/api_url/pin cleared; ap_psk kept")
     return True
 
 
@@ -166,7 +167,7 @@ def store_credentials(device_id, device_token):
     data["device_id"] = device_id
     data["device_token"] = device_token
     _write_to_nvs(data)
-    print("Credentials saved to NVS")
+    dprint("Credentials saved to NVS")
 
 
 def wifi_profiles_public():
@@ -290,7 +291,7 @@ def store_ap_psk(raw):
         nvs.erase_key(AP_PSK_KEY)
     nvs.set_blob(AP_PSK_KEY, psk.encode())
     nvs.commit()
-    print("SoftAP PSK stored in NVS")
+    dprint("SoftAP PSK stored in NVS")
     return psk
 
 
@@ -336,10 +337,10 @@ def load_ap_psk():
             psk = store_ap_psk(file_raw)
             with suppress(OSError):
                 os.remove(AP_PSK_FILE)
-            print("SoftAP PSK %s" % psk_log_hint(psk))
+            dprint("SoftAP PSK %s" % psk_log_hint(psk))
             return psk
         except ValueError:
-            print("ap_psk.json is not a valid SoftAP password")
+            dprint("ap_psk.json is not a valid SoftAP password")
 
     nvs = _get_nvs()
     buffer = bytearray(64)
@@ -415,7 +416,7 @@ def load_api_url():
     except OSError:
         return None
     except ValueError:
-        print("api_url.txt is not a valid URL")
+        dprint("api_url.txt is not a valid URL")
         return None
 
 
@@ -502,7 +503,7 @@ def store_wifi_profile(profile_name, ssid, password, hidden=False):
     wifi[name] = entry
     data["wifi"] = wifi
     _write_to_nvs(data)
-    print("Wi-Fi profile saved:", name, "ssid=", ssid)
+    dprint("Wi-Fi profile saved:", name, "ssid=", ssid)
 
 
 def _alnum_upper(s):
@@ -561,5 +562,5 @@ def set_ap_unlock_pin(new_pin):
         raise ValueError("no device credentials in NVS")
     data["ap_unlock_pin"] = pin
     _write_to_nvs(data)
-    print("AP unlock PIN updated")
+    dprint("AP unlock PIN updated")
     return pin

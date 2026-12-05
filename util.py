@@ -3,6 +3,21 @@ from math import sqrt
 import utime as time
 from settings import SETTLE_MOVE_G, SETTLE_STABLE_SAMPLES
 
+try:
+    from settings import (
+        accept_stop_face_cap,
+        apply_stored_cap,
+        should_reset_backoff,
+        stop_face_ceiling,
+        stop_face_sleep_s,
+    )
+except ImportError:
+    accept_stop_face_cap = None
+    apply_stored_cap = None
+    should_reset_backoff = None
+    stop_face_ceiling = None
+    stop_face_sleep_s = None
+
 
 def accel_delta(prev, new):
     """Euclidean distance between two accel triples in g. Missing samples are 0."""

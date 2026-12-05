@@ -248,6 +248,42 @@ flash-firmware firmware="esp32_s3_flipbuddy_0.2.3-ota.bin":
     esptool --chip esp32{{ esp_chip }} --port {{ usb_dev }} erase-flash
     esptool --chip esp32{{ esp_chip }} --port {{ usb_dev }} --baud 460800 write-flash 0 "$fw"
 
+# newer USB image, NVS left in place, no erase.
+# The script ends in the ROM, then a watchdog reset boots the app. USB drops
+# and comes back. Opening the port in that gap leaves the serial stuck.
+[group("Device")]
+upgrade firmware="esp32_s3_flipbuddy_0.2.3-ota.bin":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # Prefer repo .venv so mpremote is available after `uv sync`
+    if [[ -x .venv/bin/python ]]; then
+      PY=.venv/bin/python
+    else
+      PY=python3
+    fi
+    fw="{{ firmware }}"
+    port="{{ usb_dev }}"
+    "$PY" scripts/upgrade_keep_nvs.py --port "$port" --chip "esp32{{ esp_chip }}" --image "$fw"
+    sleep 0.4
+    for _ in $(seq 1 20); do
+      [[ -e "$port" ]] || break
+      sleep 0.1
+    done
+    for _ in $(seq 1 40); do
+      [[ -e "$port" ]] && break
+      sleep 0.25
+    done
+    if [[ ! -e "$port" ]]; then
+      echo "serial port did not come back; unplug the cube and plug it back in" >&2
+      exit 1
+    fi
+    sleep 1.5
+    # resume: do not pulse DTR. That pulse is what makes this USB port stop accepting writes.
+    # Same three files as put-main. timeout so a silent mpremote cannot hold the port.
+    timeout 45 mpremote connect "$port" resume cp main.py settings.py off_check.py :
+    # Soft reset reloads main.py. machine.reset() drops USB and mpremote treats that as a failure.
+    timeout 20 mpremote connect "$port" resume soft-reset
+
 # =============================================================================
 # ADVANCED
 # =============================================================================

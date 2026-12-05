@@ -30,7 +30,7 @@ from pairing import (
     parse_claim_response,
     scan_table_rows,
 )
-from settings import AP_IP, AP_SUBNET, PAIR_DURATION_S
+from settings import AP_IP, AP_SUBNET, PAIR_DURATION_S, dprint
 from util import suppress
 
 HTTP_HINT = (
@@ -196,7 +196,7 @@ class PairingPortal:
                 self.np_obj, self.np_vcc = _led_hw()
             show_pairing_portal_leds(self.np_obj, self.np_vcc)
         except Exception as e:
-            print("pairing leds:", e)
+            dprint("pairing leds:", e)
 
     def refresh_scan(self):
         try:
@@ -208,7 +208,7 @@ class PairingPortal:
             raw = sta.scan() or []
             self.ssids = scan_table_rows(raw)
         except Exception as e:
-            print("pairing scan:", e)
+            dprint("pairing scan:", e)
             self.ssids = []
 
     async def start(self):
@@ -226,10 +226,10 @@ class PairingPortal:
                 settle_ms=300,
                 retries=3,
             )
-        print("pairing SoftAP", ap_ssid(), self.ap.ifconfig())
+        dprint("pairing SoftAP", ap_ssid(), self.ap.ifconfig())
         from credentials import psk_log_hint
 
-        print("SoftAP PSK %s" % psk_log_hint(get_ap_psk()))
+        dprint("SoftAP PSK %s" % psk_log_hint(get_ap_psk()))
         self._show_leds()
         self.refresh_scan()
         server = await asyncio.start_server(self._http, "0.0.0.0", 80)
@@ -329,7 +329,7 @@ class PairingPortal:
             await writer.drain()
             await writer.aclose()
         except Exception as e:
-            print("pairing HTTP:", e)
+            dprint("pairing HTTP:", e)
             with suppress(BaseException):
                 await writer.aclose()
 
@@ -349,7 +349,7 @@ def _bringup():
     )
     from credentials import psk_log_hint
 
-    print("pairing: SoftAP PSK %s" % psk_log_hint(psk))
+    dprint("pairing: SoftAP PSK %s" % psk_log_hint(psk))
     return ap
 
 
@@ -360,21 +360,21 @@ async def _finish_claim(result):
     from credentials import load_credentials
 
     if not await async_do_connect():
-        print("pairing: home Wi-Fi failed")
+        dprint("pairing: home Wi-Fi failed")
         return False
     cred = load_credentials() or {}
     api_base = load_api_url() or cred.get("api_url") or "https://api.flipbuddy.app/v1/api/"
     try:
         body = claim_body(result["code"])
     except ValueError as e:
-        print("pairing: claim body", e)
+        dprint("pairing: claim body", e)
         return False
     url = claim_url(api_base)
     raw = await async_http_post(url, body, timeout=12)
     parsed = parse_claim_response(raw)
     if not parsed:
-        print("pairing: claim failed")
-        print("pairing: url", url)
+        dprint("pairing: claim failed")
+        dprint("pairing: url", url)
         return False
     store_credentials(parsed["device_id"], parsed["device_token"])
     if parsed.get("api_url"):
@@ -383,8 +383,8 @@ async def _finish_claim(result):
         try:
             store_api_url(parsed["api_url"])
         except ValueError:
-            print("pairing: ignored api_url")
-    print("pairing: claimed", parsed["device_id"])
+            dprint("pairing: ignored api_url")
+    dprint("pairing: claimed", parsed["device_id"])
     return True
 
 
@@ -398,12 +398,12 @@ async def _portal(ap):
             break
         await asyncio.sleep(1)
         if i % 30 == 0:
-            print("pairing: t=%ds mem_free=%s" % (i, gc.mem_free()))
+            dprint("pairing: t=%ds mem_free=%s" % (i, gc.mem_free()))
     result = fsm.result
     try:
         fsm.shutdown()
     except Exception as e:
-        print("pairing shutdown", e)
+        dprint("pairing shutdown", e)
     stop_softap()
     gc.collect()
     if not result:
@@ -433,18 +433,18 @@ def run():
         prepare_for_softap()
         ap = _bringup()
     except OSError as e:
-        print("pairing: SoftAP failed:", e)
+        dprint("pairing: SoftAP failed:", e)
         stop_softap()
         return
     try:
         ok = asyncio.run(_portal(ap))
     except Exception as e:
-        print("pairing: portal error:", e)
+        dprint("pairing: portal error:", e)
         stop_softap()
         gc.collect()
         return
     if ok:
         return
-    print("pairing: portal ended without claim")
+    dprint("pairing: portal ended without claim")
     stop_softap()
     gc.collect()

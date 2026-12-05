@@ -7,41 +7,13 @@ from credentials import (
     load_credentials,
     missing_ap_psk_repl_lines,
 )
-import time
 
 from settings import (
+    dprint,
     DEFAULT_API,
-    DEFAULT_OTA,
-    ESP_IMAGE_MAGIC,
     FIRMWARE_VERSION,
-    OTA_ALLOWED_HOSTS,
-    OTA_MIN_APP_SEGMENTS,
     PAIRING_ALPHABET,
 )
-
-
-def ota_header_is_app(head):
-    """True if bytes look like an ESP *app* image, not a bootloader / merged USB dump.
-
-    esptool write-flash 0 images start with the bootloader (magic 0xE9, 3 segments).
-    MicroPython app images use 0xE9 with more segments (currently 7). Writing a
-    merged USB .bin into ota_1 yields ESP_ERR_OTA_VALIDATE_FAILED on set_boot.
-    """
-    if not head or len(head) < 2:
-        return False
-    return head[0] == ESP_IMAGE_MAGIC and head[1] >= OTA_MIN_APP_SEGMENTS
-
-
-def ota_header_for_this_chip(head, chip_id):
-    """App image whose header chip id is this product. Short headers fail closed."""
-    if not ota_header_is_app(head) or not head or len(head) < 14:
-        return False
-    try:
-        want = int(chip_id)
-    except (TypeError, ValueError):
-        return False
-    got = head[12] | (head[13] << 8)
-    return got == want
 
 
 def normalize_pairing_code(raw):
@@ -88,44 +60,13 @@ def recover_after_auth_reject(config):
             config.apply(running)
         if hasattr(config, "save"):
             config.save()
-        print(
+        dprint(
             "API 401/403: pairing_identify cleared; USB SoftAP / PIN Forget available"
         )
         return True
     except Exception as e:
-        print("auth-reject recover failed:", e)
+        dprint("auth-reject recover failed:", e)
         return False
-
-
-def ota_settings_enabled(config=None, tracker=None):
-    """True only when settings.ota_enabled is set. Config wins over tracker raw_config."""
-    val = None
-    if tracker is not None:
-        try:
-            raw = tracker.running.get("raw_config") or {}
-            settings = raw.get("settings") or {}
-            if "ota_enabled" in settings:
-                val = bool(settings.get("ota_enabled"))
-        except Exception:
-            pass
-    if config is not None:
-        try:
-            settings = (config.running or {}).get("settings") or {}
-            if "ota_enabled" in settings:
-                val = bool(settings.get("ota_enabled"))
-        except Exception:
-            pass
-    return bool(val)
-
-
-def ota_address_allowed(address):
-    """HTTPS mip URL on the OTA host allowlist. Not a generic remote-config URL."""
-    addr = str(address or "").strip()
-    if not addr.startswith("https://"):
-        return False
-    from credentials import _api_host
-
-    return _api_host(addr) in OTA_ALLOWED_HOSTS
 
 
 def pairing_stack_frozen():
@@ -151,119 +92,6 @@ def pairing_stack_frozen():
         except OSError:
             pass
     return True
-
-
-def ota_settings_blob(config=None, tracker=None, remote=None):
-    """GET settings, preferring live config over tracker raw_config."""
-    blob = {}
-    if tracker is not None:
-        try:
-            raw = tracker.running.get("raw_config") or {}
-            settings = raw.get("settings") or {}
-            if isinstance(settings, dict):
-                blob.update(settings)
-        except Exception:
-            pass
-    if config is not None:
-        try:
-            settings = (config.running or {}).get("settings") or {}
-            if isinstance(settings, dict):
-                blob.update(settings)
-        except Exception:
-            pass
-    if isinstance(remote, dict):
-        try:
-            settings = remote.get("settings") or {}
-            if isinstance(settings, dict):
-                blob.update(settings)
-        except Exception:
-            pass
-    return blob
-
-
-def ota_interval_days(config=None, tracker=None, remote=None):
-    """Days between OTA checks."""
-    blob = ota_settings_blob(config=config, tracker=tracker, remote=remote)
-    try:
-        days = int(blob.get("ota_frequency"))
-    except (TypeError, ValueError):
-        days = int(DEFAULT_OTA)
-    if days < 1:
-        days = int(DEFAULT_OTA)
-    if days > 365:
-        days = 365
-    return days
-
-
-def ota_interval_skip(tracker_obj, config=None, remote=None, now=None):
-    """Skip reason if an OTA check should not run yet, else None."""
-    if now is None:
-        now = time.time()
-    try:
-        now = float(now)
-    except (TypeError, ValueError):
-        now = 0.0
-    if now < 1_000_000_000:
-        return "ota clock not set"
-    try:
-        last = float((tracker_obj.running or {}).get("last_ota_check") or 0)
-    except (TypeError, ValueError):
-        last = 0.0
-    days = ota_interval_days(config=config, tracker=tracker_obj, remote=remote)
-    if last <= 0:
-        return "ota interval arm"
-    if now - last < days * 86400:
-        return "ota interval not due"
-    return None
-
-
-def _ota_url_or_skip(blob, tracker_obj):
-    addr = blob.get("ota_address")
-    if addr is None or str(addr).strip() == "":
-        try:
-            addr = tracker_obj.running.get("ota_address")
-        except Exception:
-            addr = None
-    if addr is None or str(addr).strip() == "":
-        return None, "no ota_address"
-    addr = str(addr).strip()
-    if not ota_address_allowed(addr):
-        return None, "address not allowlisted"
-    return addr, None
-
-
-OTA_SUPERSEDED_VERSIONS = ("0.2.3",)
-
-
-def ota_should_install(tracker_obj, config=None, remote=None, now=None):
-    """Return (ota_url, None) or (None, skip_reason). Prefers settings.ota_address."""
-    if pairing_identify_on(config):
-        return None, "pairing_identify"
-    if not ota_settings_enabled(config=config, tracker=tracker_obj):
-        return None, "ota_enabled is false"
-    blob = ota_settings_blob(config=config, tracker=tracker_obj, remote=remote)
-    if blob.get("pairing_identify"):
-        return None, "pairing_identify"
-    if "ota_enabled" in blob and not blob.get("ota_enabled"):
-        return None, "ota_enabled is false"
-    addr, skip = _ota_url_or_skip(blob, tracker_obj)
-    if skip:
-        return None, skip
-    ver = str(blob.get("ota_version") or "")
-    if ver in OTA_SUPERSEDED_VERSIONS:
-        return None, "superseded by this image"
-    try:
-        applied = str((tracker_obj.running or {}).get("ota_applied_version") or "")
-    except Exception:
-        applied = ""
-    if ver and applied and ver == applied:
-        return None, "already applied"
-    if pairing_stack_frozen() and str(blob.get("ota_kind") or "") == "overlay":
-        return None, "pairing stack frozen; USB reflash required"
-    wait = ota_interval_skip(tracker_obj, config=config, remote=remote, now=now)
-    if wait:
-        return None, wait
-    return addr, None
 
 
 def overlay_name_ok(name):
