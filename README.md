@@ -23,7 +23,7 @@ This repository is the open DIY build. Firmware **0.2.3** (MicroPython **1.28**)
 Print and wire the cube first ([assembly PDF](./FlipBuddy%20Assembly%20guide.pdf), files in [stl/](./stl/)). Then, on an ESP32-S3 Super Mini:
 
 1. On GitHub, open **Releases** → **v0.2.3**. Download `esp32_s3_flipbuddy_0.2.3-ota.bin` and its `.sha256`.
-2. Check the file, then flash. This erases the chip. Pair again after every full flash.
+2. Check the file, then flash. `just flash-firmware` erases the chip and clears pairing. `just upgrade` does not. Pair again after `just flash-firmware`.
 
     ```bash
     sha256sum -c esp32_s3_flipbuddy_0.2.3-ota.bin.sha256
@@ -39,6 +39,8 @@ Print and wire the cube first ([assembly PDF](./FlipBuddy%20Assembly%20guide.pdf
 4. At [flipbuddy.app](https://flipbuddy.app), choose **Add Device**, pick the physical cube, and copy the 8-character code.
 5. Keep USB plugged in. Join Wi-Fi **`FlipBuddy-XXXX`**. Open [http://10.20.30.40/](http://10.20.30.40/). Enter your house Wi-Fi and the code. The cube blinks green. In the app, confirm.
 
+`just flash-firmware` erases the whole chip and clears pairing. To update a cube and keep the SoftAP password, house Wi-Fi, and pairing claim, run `just upgrade`. It writes the USB image and does not erase flash. It then copies `main.py`, `settings.py`, and `off_check.py` and resets. See [Firmware updates](./docs/USE.md#firmware-updates).
+
 `just fast-track` copies `main.py`, `settings.py`, and `off_check.py`. It does not copy `credentials.json`. Tags **v0.1.0** through **v0.1.5** do not work with this image.
 
 No `just` on your machine, a different board, or you want the pin map and the parts list: [docs/BUILD.md](./docs/BUILD.md).
@@ -47,7 +49,7 @@ No `just` on your machine, a different board, or you want the pin map and the pa
 
 - The face that is up is the activity. This is not a countdown alarm.
 - Flip when you switch tasks. The stop face is the USB-C port.
-- Shake the cube if it slept. A pickup lights the color map for about 7 seconds. Hold one face still for about 10 seconds to start that activity.
+- Shake the cube if it slept. A pickup lights the color map for about 4 seconds. Hold one face still for about 1.5 seconds to start that activity.
 - Pause tracking in the app: rapid red on the upward face, and no new session.
 - Names, colors, and history are in the app. The cube can still log a flip when Wi-Fi is down.
 

@@ -40,8 +40,8 @@ Everyday bugs, typos, and “please add this feature” belong in **public issue
 
 | Version | Support |
 |---------|---------|
-| **0.2.x** | Best effort (claim pairing + dual-OTA freeze) |
-| **0.1.x** (v0.1.0–v0.1.5) | Obsolete. Does not work with Production claim pairing or dual-OTA. USB-flash **0.2.3**. |
+| **0.2.x** | Best effort (claim pairing + USB image) |
+| **0.1.x** (v0.1.0–v0.1.5) | Obsolete. Does not work with Production claim pairing. USB-flash **0.2.3** with `just flash-firmware` (erases the chip and clears pairing). |
 | Older or untagged trees | No formal support |
 
 ## Credentials
@@ -98,7 +98,7 @@ Hobby firmware cannot fully stop physical theft, an unlocked session, or someone
 
 ## Firmware images
 
-Prefer Release assets that ship with SHA-256 checksums. GitHub Releases attach **USB** images only (`*-ota.bin` and the factory `.bin`). App-slot OTA packages are not public Release files. Frozen images also contain MicroPython and other third-party code; see [docs/NOTICE](./docs/NOTICE). Supported freeze is **0.2.x**; **0.1.x** does not work with Production claim pairing or dual-OTA.
+Prefer Release assets that ship with SHA-256 checksums. GitHub Releases attach **USB** images only (`*-ota.bin` and the factory `.bin`). This image does not download firmware. Updates are `just upgrade` over USB. `just upgrade` writes the USB image and leaves the SoftAP password, house Wi-Fi, and pairing claim on the cube. It does not erase flash. It then copies `main.py`, `settings.py`, and `off_check.py` and resets. `just flash-firmware` erases the whole chip and clears pairing. Do not USB-flash a file named `*-ota-app.bin`. It is not a bootable USB image. Frozen images also contain MicroPython and other third-party code; see [docs/NOTICE](./docs/NOTICE). Supported freeze is **0.2.x**; **0.1.x** does not work with Production claim pairing. USB-flash **0.2.3**.
 
 ## Scope
 

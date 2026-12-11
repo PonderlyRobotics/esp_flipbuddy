@@ -15,7 +15,7 @@ The [assembly PDF](../FlipBuddy%20Assembly%20guide.pdf) is the mechanical guide.
 
 ## Which firmware (frozen vs stock)
 
-On an ESP32-S3 Super Mini, use the **FlipBuddy frozen image** from GitHub Releases. That is the path I flash, pair, and test. Stock MicroPython from micropython.org still works (`just diy`), but you give up speed, easy updates, and the security and bugfix images I actually ship.
+On an ESP32-S3 Super Mini, use the **FlipBuddy frozen image** from GitHub Releases. That is the path I flash, pair, and test. Stock MicroPython from micropython.org still works (`just diy`), but you give up speed and the USB image I test.
 
 | | FlipBuddy frozen (fast track) | Stock MicroPython (DIY) |
 |--|--|--|
@@ -23,13 +23,13 @@ On an ESP32-S3 Super Mini, use the **FlipBuddy frozen image** from GitHub Releas
 | Flash | Release `esp32_s3_flipbuddy_*.bin` (prefer `*-ota.bin` when the tag has it) | GENERIC_S3 (or your chip) from micropython.org |
 | After flash | `just fast-track` (`main.py` + `settings.py` + `off_check.py` + SoftAP password) | `just diy` (all modules + SoftAP password) |
 | Pairing | Same cube Wi-Fi claim (Add Device code) | Same claim, slower bring-up |
-| Over-the-air | Dual-OTA image (`ota_0` / `ota_1`) can self-write an app-slot `.bin` from flipbuddy.app | No `ota_1` slot. Hash compare only. USB / `just diy` to apply |
+| USB update | `just upgrade` writes the Release USB image (`*-ota.bin`). It does not erase flash. | No firmware download. `just flash-firmware` or `just diy` |
 | Helpers | SoftAP, pairing, HTTP, NVS already frozen | Everything copied to LittleFS |
-| Bug fixes / security | Next frozen Release, or an OTA app-slot when dual-OTA is on the cube | You rebuild or re-upload sources yourself |
+| Bug fixes / security | Next USB image on GitHub Releases, then `just upgrade` | You rebuild or re-upload sources yourself |
 
-Stock has a large filesystem and no self-flash. Frozen dual-OTA spends that flash on two app slots so the cube can pull a tested image without a cable. Factory `esp32_s3_flipbuddy_0.2.3.bin` is the USB recovery image (no `ota_1`). Prefer `*-ota.bin`. **v0.1.5** is the old factory table: no self-OTA, and it will not complete Production claim pairing.
+This image does not download firmware. Download the USB image from GitHub Releases. `just upgrade` writes `esp32_s3_flipbuddy_0.2.3-ota.bin` and leaves the SoftAP password, house Wi-Fi, and pairing claim on the cube. It does not erase flash. It then copies `main.py`, `settings.py`, and `off_check.py` and resets. `just flash-firmware` erases the whole chip and clears pairing. Factory `esp32_s3_flipbuddy_0.2.3.bin` is the other USB image (recovery). Prefer `*-ota.bin`. **v0.1.5** is the old factory table, and it will not complete Production claim pairing.
 
-Do not write a merged USB image (`write-flash 0`) into an OTA slot. That fails `ESP_ERR_OTA_VALIDATE_FAILED`. Later self-updates are an app-slot package from flipbuddy.app, not a second GitHub `.bin`. GitHub Releases only ship USB images (`*-ota.bin` and the factory `.bin`).
+Do not USB-flash a file named `*-ota-app.bin`. It is not a bootable USB image. GitHub Releases ship the USB images (`*-ota.bin` and the factory `.bin`).
 
 ## Fast track (v0.2.3)
 
@@ -37,7 +37,7 @@ Helpers (including SoftAP, pairing, and the pause check-back) are frozen into th
 
 | | |
 |--|--|
-| Image | GitHub **Releases**: **`esp32_s3_flipbuddy_0.2.3-ota.bin`** (dual-OTA USB). Factory `esp32_s3_flipbuddy_0.2.3.bin` is recovery only (no self-OTA). |
+| Image | GitHub **Releases**: **`esp32_s3_flipbuddy_0.2.3-ota.bin`** (USB image). Factory `esp32_s3_flipbuddy_0.2.3.bin` is recovery only. |
 | Checksum | Matching `.bin.sha256` or `SHA256SUMS` on the same release |
 | Runtime | MicroPython 1.28 |
 | Board | ESP32-S3 Super Mini class with battery charger (4 MB flash) |
@@ -46,7 +46,7 @@ The Release fast-track image is ESP32-S3 only. Other chips need the [DIY path](#
 
 ### 1. Download, verify, flash
 
-On GitHub: **Releases** → **v0.2.3**. Download `esp32_s3_flipbuddy_0.2.3-ota.bin` and its checksum. That is the USB image. Later OTA packages come from the app, not from this Release.
+On GitHub: **Releases** → **v0.2.3**. Download `esp32_s3_flipbuddy_0.2.3-ota.bin` and its checksum. That is the USB image. A first flash erases the chip. A later update is `just upgrade` (it does not erase flash).
 
 ```bash
 sha256sum -c esp32_s3_flipbuddy_0.2.3-ota.bin.sha256
@@ -61,13 +61,13 @@ Same with `just` (looks in the current directory, then `build/`):
 just flash-firmware esp32_s3_flipbuddy_0.2.3-ota.bin
 ```
 
-Factory / recovery (no self-OTA):
+Factory / recovery:
 
 ```bash
 just flash-firmware esp32_s3_flipbuddy_0.2.3.bin
 ```
 
-Erase-flash wipes NVS (token, house Wi-Fi, SoftAP password). Pair again after every full flash. **v0.1.5 cannot OTA onto this table.**
+`just flash-firmware` erases the whole chip and clears pairing (token, house Wi-Fi, SoftAP password). Pair again after that. `just upgrade` writes the USB image and leaves the SoftAP password, house Wi-Fi, and pairing claim on the cube. It does not erase flash. It then copies `main.py`, `settings.py`, and `off_check.py` and resets. **v0.1.5** needs `just flash-firmware`. It does not keep pairing on this image.
 
 ### 2. SoftAP password, then pair
 
@@ -121,13 +121,13 @@ Unclaimed cube.
 
 If serial says `FATAL: no SoftAP join password`, run `just gen-ap-psk` and `just put-ap-psk`, then power-cycle. The image will not invent a password.
 
-**Dashboard Reset pairing** only invalidates the server token. Next step is **Add Device**. Forget the account on the cube only if it still thinks it is claimed (SoftAP cutout up, PIN unlock, Forget FlipBuddy account). After a USB reflash, NVS is empty: skip Forget. The maintenance page is [Use the cube](./USE.md#softap-maintenance-mode).
+**Dashboard Reset pairing** only invalidates the server token. Next step is **Add Device**. Forget the account on the cube only if it still thinks it is claimed (SoftAP cutout up, PIN unlock, Forget FlipBuddy account). After `just flash-firmware`, NVS is empty: skip Forget. `just upgrade` does not clear pairing. The maintenance page is [Use the cube](./USE.md#softap-maintenance-mode).
 
 JSON from the device page is recovery: `just put-credentials`. `just fast-track` never copies that file.
 
 ## DIY path
 
-For other boards, stock MicroPython, or editing modules on the filesystem. Super Mini users who only want a working cube should stay on [fast track](#fast-track-v023). Stock has **no** `ota_1` slot, so you will not get FlipBuddy OTA app-slot updates.
+For other boards, stock MicroPython, or editing modules on the filesystem. Super Mini users who only want a working cube should stay on [fast track](#fast-track-v023). Stock does not download firmware. Apply a new image with USB (`just flash-firmware` or `just diy`).
 
 Get a MicroPython build for your chip and flash size from [micropython.org](https://micropython.org/download/) (**1.28** matches the Release image; 1.27+ usually works on the DIY path). Adjust `justfile` chip, port, and flash size as needed.
 

@@ -2,11 +2,13 @@
 
 Versions follow `pyproject.toml` and the GitHub Release tags (firmware / source tree).
 
-## Unreleased (draft, not a tag)
+Current update steps are in [docs/USE.md](./USE.md).
 
-Open-source images no longer download firmware. See [RELEASE_NOTES_v0.2.4_DRAFT.md](./RELEASE_NOTES_v0.2.4_DRAFT.md).
+## 0.3.1
 
-Cubes already flashed with **0.2.3** still contain the old update function until you USB-flash the next image. flipbuddy.app does not offer that cube a package.
+Open-source images no longer download firmware. Updates are `just upgrade` over USB. See [RELEASE_NOTES_v0.3.1.md](./RELEASE_NOTES_v0.3.1.md).
+
+A cube already flashed with **0.2.3** stays as it is until someone runs `just upgrade`.
 
 ## 0.2.3 (2026-10-30)
 
@@ -16,7 +18,7 @@ Super Mini freeze on the same claim pairing + dual-OTA table as **0.2.2**. Flash
 - A pickup blinks rapid red and does not restart that deadline. It does not join Wi-Fi
 - A saved log is sent when the check is already due, or while USB is plugged in. Not on every bump
 
-Frozen GitHub Release images: `esp32_s3_flipbuddy_0.2.3-ota.bin` (preferred USB), `esp32_s3_flipbuddy_0.2.3.bin` (factory table). App-slot OTA files stay on flipbuddy.app; they are not GitHub assets.
+Frozen GitHub Release images: `esp32_s3_flipbuddy_0.2.3-ota.bin` (preferred USB), `esp32_s3_flipbuddy_0.2.3.bin` (factory table). GitHub Releases attach the USB images only.
 
 ## 0.2.2 (2026-09-04)
 
@@ -28,7 +30,7 @@ Super Mini freeze on the same claim pairing + dual-OTA table as **0.2.1**. Flash
 - HTTP/1.1 keep-alive `HttpSession` (one TLS socket per wake); preview POST writes fully then reads (2 s budget; 204 is empty success); OTA still close-after-use for large GET; LEDs dim during STA/TLS TX
 - Host tests: keep-alive session, live-ok NVS, tracking-off, Mode A radio vs timer wake, watched timer settle preview
 
-Frozen GitHub Release images: `esp32_s3_flipbuddy_0.2.2-ota.bin` (preferred USB), `esp32_s3_flipbuddy_0.2.2.bin` (factory table). App-slot OTA files stay on flipbuddy.app; they are not GitHub assets.
+Frozen GitHub Release images: `esp32_s3_flipbuddy_0.2.2-ota.bin` (preferred USB), `esp32_s3_flipbuddy_0.2.2.bin` (factory table). GitHub Releases attach the USB images only.
 
 ## 0.2.1 (2026-09-02)
 
@@ -40,7 +42,7 @@ LittleFS **`settings.py`** overlay on the Super Mini freeze. Same claim pairing 
 - Host tests cover the overlay pin map and LittleFS vs freeze lists
 - Super Mini LED chain (DIN 0..5): front, bottom, back, left, top, right. Gravity matches. `front_cutout` is the USB-C port and the stop face (top/front/right). `back_cutout` is the SoftAP corner; yellow triad stays left/back/bottom. Overlay patches frozen `rgb.pinout` / `mpu6050.face_from_tilt` so `just put-main` is enough on a 0.2.1 image
 
-Frozen GitHub Release images: `esp32_s3_flipbuddy_0.2.1-ota.bin` (preferred USB), `esp32_s3_flipbuddy_0.2.1.bin` (factory table). App-slot OTA files stay on flipbuddy.app; they are not GitHub assets.
+Frozen GitHub Release images: `esp32_s3_flipbuddy_0.2.1-ota.bin` (preferred USB), `esp32_s3_flipbuddy_0.2.1.bin` (factory table). GitHub Releases attach the USB images only.
 
 ## 0.2.0 (2026-09-01)
 
@@ -58,11 +60,11 @@ Also:
 - Frozen pairing portal (`pairing.py` / `pairing_portal.py`) in the image; fast track only places `main.py` + `ap_psk.json`
 - Unclaimed pairing SoftAP: all six LEDs solid yellow (`SOFTAP_LED_COLOR`); claimed USB-face SoftAP stays the yellow triad
 - Confirm-timeout 401/403 on GET config or sensor POST: clear NVS `pairing_identify` so USB-face SoftAP / PIN Forget works without erase-flash (token kept)
-- OTA: skip unless `settings.ota_enabled`; skip if `ota_address` is missing (do not claim success); HTTPS host allowlist only (`api.flipbuddy.app`, `raw.githubusercontent.com`); refuse merged USB / oversize / bootloader-header files; solid white LEDs during download; frozen pairing stack is not mip-updated
+- This version's network update is not in the current tree. Current steps are in [docs/USE.md](./USE.md).
 - House Wi-Fi never copied from recovery JSON and never posted on claim
 - NVS stays 16 KB (about 45-70 closed sessions offline). OTA slot padding is unused flash, not a session store.
 
-Frozen GitHub Release images: `esp32_s3_flipbuddy_0.2.0-ota.bin` (preferred USB), `esp32_s3_flipbuddy_0.2.0.bin` (factory table). App-slot OTA files stay on flipbuddy.app; they are not GitHub assets. Prefer the FlipBuddy freeze over stock MicroPython.
+Frozen GitHub Release images: `esp32_s3_flipbuddy_0.2.0-ota.bin` (preferred USB), `esp32_s3_flipbuddy_0.2.0.bin` (factory table). GitHub Releases attach the USB images only. Prefer the FlipBuddy freeze over stock MicroPython.
 
 ## 0.1.5 (2026-08-29)
 

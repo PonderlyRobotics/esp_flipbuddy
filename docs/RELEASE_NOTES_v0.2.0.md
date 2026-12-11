@@ -1,6 +1,8 @@
 # FlipBuddy v0.2.0
 
-Firmware **0.2.0** is a **breaking** Super Mini freeze: **claim pairing** plus an **OTA-enabled** frozen image. Prefer this FlipBuddy binary over stock MicroPython so you get faster bring-up, a tested pairing stack, and over-the-air security and bugfix images from flipbuddy.app.
+> This note is the original text for that version. Current update steps are in [docs/USE.md](./USE.md). `just upgrade` keeps pairing. `just flash-firmware` erases.
+
+Firmware **0.2.0** is a **breaking** Super Mini freeze: **claim pairing** plus a frozen image with two app slots. Prefer this FlipBuddy binary over stock MicroPython so you get faster bring-up and a tested pairing stack. Current update steps are in [docs/USE.md](./USE.md).
 
 This is **not** a drop-in file replace on a **v0.1.x** cube. Tags **v0.1.0** through **v0.1.5** used a factory partition table (no `ota_1`) and JSON-first pairing. They do **not** work with the Production claim-pairing and dual-OTA path. USB-flash **`esp32_s3_flipbuddy_0.2.0-ota.bin`**, then pair again.
 
@@ -8,8 +10,7 @@ This is **not** a drop-in file replace on a **v0.1.x** cube. Tags **v0.1.0** thr
 
 - **Claim pairing:** Add Device in the free app, join cube Wi-Fi **`FlipBuddy-XXXX`**, type house Wi-Fi plus the 8-character code. `credentials.json` is recovery only (`just put-credentials`). `just fast-track` never copies that file.
 - **Host SoftAP password:** `just gen-ap-psk` / `just fast-track` writes `ap_psk.json`. The image will not invent a join password. Serial prints it as `XXXX XXXX` (type without the space).
-- **Dual-OTA frozen image:** 4 MB table with `ota_0` / `ota_1` (1.75 MB each) plus a 448 KB filesystem. After one USB flash of `*-ota.bin`, later app-slot updates can ride HTTPS from flipbuddy.app.
-- **OTA safety:** after the dual-OTA USB flash, later updates come from **flipbuddy.app** (app-slot package). Merged USB dumps (`write-flash 0`) are refused if someone tries to OTA them (`ESP_ERR_OTA_VALIDATE_FAILED` / size / bootloader header). All six LEDs stay **solid white** while the download runs. The app-slot blob is **not** a GitHub Release asset (USB-flashing it bricks the boot path).
+- **Two app slots:** 4 MB table with `ota_0` / `ota_1` (1.75 MB each) plus a 448 KB filesystem. Current update steps are in [docs/USE.md](./USE.md). Do not USB-flash a file named `*-ota-app.bin`.
 - **House Wi-Fi stays on the cube.** The claim body never includes SSID/password. Recovery JSON is identity only.
 - **Still MicroPython 1.28**, MPU6050 + ADC Super Mini hardware, WPA2 SoftAP, last-AP reconnect, USB-face yellow SoftAP LEDs, live face preview.
 - **Pairing portal LEDs:** unclaimed cube Wi-Fi lights **all six** faces solid yellow. After claim, USB-face maintenance still uses the yellow triad; confirm still blinks green.
@@ -24,11 +25,11 @@ Stock `ESP32_GENERIC_S3` from micropython.org has **no** `ota_1` slot and no fro
 |--|--|
 | First setup: `main.py` + `credentials.json` | First setup: `just fast-track`, then Add Device + cube Wi-Fi |
 | SoftAP SSID often `FlipBuddy` | Unclaimed: `FlipBuddy-XXXX` (last 4 of chip id) |
-| Factory table, no self-OTA | Dual-OTA table; self-write app-slot only |
+| Factory table, one app slot | Two app slots. Updates are USB. See docs/USE.md |
 | Token / Wi-Fi often survived a `main.py` copy | Full `erase-flash` of `*-ota.bin` wipes NVS; pair again |
 | Works with the old JSON claim path | **Does not** complete Production claim pairing / OTA |
 
-You **cannot** OTA from 0.1.5 onto 0.2.0. There is no second app slot, and the table is different. USB only.
+You cannot move a 0.1.5 cube onto 0.2.0 by copying files. The partition table is different. USB-flash the image.
 
 After a USB erase, skip **Forget FlipBuddy account**. The cube is already unclaimed. **Add Device**.
 

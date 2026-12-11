@@ -55,7 +55,8 @@ After `uv sync`, recipes prefer `.venv` for `python` / `ruff` / `pytest` (same i
 | `just diy` | `upload` + PSK (full sources on stock MP; does **not** copy JSON) |
 | `just upload` | Copy firmware modules (`device_py`) to the device |
 | `just pull-nvs-state` | Dump config/tracker from NVS to local JSON |
-| `just flash-firmware` | Erase and flash a USB `.bin` (default `esp32_s3_flipbuddy_0.2.3-ota.bin`) |
+| `just upgrade` | Write the USB image (`*-ota.bin`). Leaves the SoftAP password, house Wi-Fi, and pairing claim. Does not erase flash. Then copies `main.py`, `settings.py`, and `off_check.py` and resets. |
+| `just flash-firmware` | Erase the whole chip and flash a USB `.bin` (default `esp32_s3_flipbuddy_0.2.3-ota.bin`). Clears pairing. |
 | `just shell` | Serial console |
 | `just test` | Host tests (`tests/` + `test_fsm.py` via pytest) |
 | `just check` / `just fix` / `just fmt` | Lint / format (ruff) |
@@ -131,12 +132,14 @@ v0.2.3 ships two USB files:
 
 | Asset | Flash with `write-flash 0` |
 |-------|----------------------------|
-| `esp32_s3_flipbuddy_0.2.3-ota.bin` | Yes. Dual-OTA table. Prefer this. |
-| `esp32_s3_flipbuddy_0.2.3.bin` | Yes. Factory table (no self-OTA). |
+| `esp32_s3_flipbuddy_0.2.3-ota.bin` | Yes. USB image. Prefer this. |
+| `esp32_s3_flipbuddy_0.2.3.bin` | Yes. Factory USB image. |
 
-Do **not** attach `*-ota-app.bin`. That is the app-slot payload for flipbuddy.app OTA. USB-flashing it is wrong (`ESP_ERR_OTA_VALIDATE_FAILED` if it later gets OTA'd as a merged dump; a raw app blob at offset 0 is not a bootable USB image).
+Do **not** attach `*-ota-app.bin`, and do not USB-flash it. It is not a bootable USB image.
 
-1. Build the two USB images (factory table and dual-OTA). Copy them into `build/`. Leave them untracked.
+`just upgrade` writes the USB image (`*-ota.bin`) and leaves the SoftAP password, house Wi-Fi, and pairing claim on the cube. It does not erase flash. It then copies `main.py`, `settings.py`, and `off_check.py` and resets. `just flash-firmware` erases the whole chip and clears pairing.
+
+1. Build the two USB images (factory table and the file whose name ends in `-ota.bin`). Copy them into `build/`. Leave them untracked.
 
 2. Run `just release-check` on this public tree.
 
@@ -151,16 +154,18 @@ Do **not** attach `*-ota-app.bin`. That is the app-slot payload for flipbuddy.ap
 
 5. Create the GitHub Release (`just release-publish` or `gh release create`) and attach the two USB `.bin` files plus checksums. Notes body: [docs/RELEASE_NOTES_v0.2.3.md](./docs/RELEASE_NOTES_v0.2.3.md).
 
-6. If the README still names an old image, update it. **v0.1.x** tags do not work with Production claim pairing or dual-OTA.
+6. If the README still names an old image, update it. **v0.1.x** tags do not work with Production claim pairing. Use `just flash-firmware` on the 0.2.3 USB image.
 
 Never `git add` the `.bin`. Partition CSV for the dual-OTA table: [partitions/partitions-4MiB-ota-flipbuddy.csv](./partitions/partitions-4MiB-ota-flipbuddy.csv).
 
-To flash after download:
+To update after download (does not erase flash):
 
 ```bash
 sha256sum -c esp32_s3_flipbuddy_0.2.3-ota.bin.sha256
-just flash-firmware esp32_s3_flipbuddy_0.2.3-ota.bin
+just upgrade
 ```
+
+`just flash-firmware esp32_s3_flipbuddy_0.2.3-ota.bin` erases the whole chip and clears pairing. Use that when you mean to wipe the cube.
 
 ## Tests
 

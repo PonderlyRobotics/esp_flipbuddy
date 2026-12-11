@@ -1,10 +1,12 @@
 # FlipBuddy v0.2.3
 
-Firmware **0.2.3** is the Super Mini freeze on the same claim-pairing and dual-OTA table as **v0.2.2**. Prefer this FlipBuddy binary over stock MicroPython so you get faster bring-up, a tested pairing stack, pin/product tunables in LittleFS `settings.py`, and over-the-air security and bugfix images from flipbuddy.app.
+> This note is the original text for that version. Current update steps are in [docs/USE.md](./USE.md). `just upgrade` keeps pairing. `just flash-firmware` erases.
+
+Firmware **0.2.3** is the Super Mini freeze on the same claim-pairing and dual-OTA table as **v0.2.2**. Prefer this FlipBuddy binary over stock MicroPython so you get faster bring-up, a tested pairing stack, pin/product tunables in LittleFS `settings.py`.
 
 This is **not** a drop-in file replace on a **v0.1.x** cube. Tags **v0.1.0** through **v0.1.5** used a factory partition table (no `ota_1`) and JSON-first pairing. They do **not** work with the Production claim-pairing and dual-OTA path. USB-flash **`esp32_s3_flipbuddy_0.2.3-ota.bin`**, then pair again.
 
-If your cube is already on 0.2.2, take the update from flipbuddy.app. Your pairing stays. You do not reflash, and you do not pair again. That update leaves `main.py` as it is, so the new pause check-back starts when you run `just fast-track`. A USB flash of the Release file still erases the cube: pair again.
+If your cube is already on 0.2.2, use the current steps in [docs/USE.md](./USE.md). `just upgrade` keeps pairing. `just flash-firmware` erases the chip: pair again.
 
 If your cube is on 0.1.x, the app update will not install. Flash the USB image, then Add Device.
 
@@ -44,7 +46,7 @@ Same as v0.2.0 / v0.2.1 / v0.2.2. You **cannot** OTA from 0.1.5 onto 0.2.x. USB 
 
 Factory / recovery USB image (no self-OTA): `esp32_s3_flipbuddy_0.2.3.bin`. Prefer `*-ota.bin` on Super Mini.
 
-App-slot OTA packages are served by flipbuddy.app. They are **not** attached to this GitHub Release.
+This release attaches USB images only. Current update steps are in [docs/USE.md](./USE.md).
 
 ## Files on this Release
 

@@ -1,10 +1,12 @@
 # FlipBuddy v0.2.1
 
-Firmware **0.2.1** is the Super Mini freeze with a LittleFS **`settings.py`** overlay. Claim pairing and the dual-OTA table are the same as **v0.2.0**. Prefer this FlipBuddy binary over stock MicroPython so you get faster bring-up, a tested pairing stack, pin/product tunables you can edit without rebuilding MicroPython, and over-the-air security and bugfix images from flipbuddy.app.
+> This note is the original text for that version. Current update steps are in [docs/USE.md](./USE.md). `just upgrade` keeps pairing. `just flash-firmware` erases.
+
+Firmware **0.2.1** is the Super Mini freeze with a LittleFS **`settings.py`** overlay. Claim pairing and the dual-OTA table are the same as **v0.2.0**. Prefer this FlipBuddy binary over stock MicroPython so you get faster bring-up, a tested pairing stack, pin/product tunables you can edit without rebuilding MicroPython.
 
 This is **not** a drop-in file replace on a **v0.1.x** cube. Tags **v0.1.0** through **v0.1.5** used a factory partition table (no `ota_1`) and JSON-first pairing. They do **not** work with the Production claim-pairing and dual-OTA path. USB-flash **`esp32_s3_flipbuddy_0.2.1-ota.bin`**, then pair again.
 
-v0.2.0 cubes can USB-flash this image (NVS is wiped: pair again) or wait for an app-slot OTA from flipbuddy.app when that package is published.
+v0.2.0 cubes can move to this image with the current steps in [docs/USE.md](./USE.md). `just flash-firmware` wipes pairing. `just upgrade` keeps it.
 
 ## Highlights vs v0.2.0
 
