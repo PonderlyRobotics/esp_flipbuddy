@@ -17,6 +17,13 @@ from settings import AP_DURATION_S, AP_IP, AP_SUBNET, SLEEP_MS, dprint
 
 def _bringup_softap():
     """Enable SoftAP with the smallest possible import set."""
+    from credentials import get_ap_psk, maintenance_ssid
+
+    psk = get_ap_psk()
+    if psk is None:
+        dprint("ap_session: no SoftAP join password")
+        return None
+
     import network
 
     gc.collect()
@@ -33,9 +40,6 @@ def _bringup_softap():
 
     gc.collect()
     dprint("ap_session: mem_free before active", gc.mem_free())
-    from credentials import get_ap_psk, maintenance_ssid
-
-    psk = get_ap_psk()
     ssid = maintenance_ssid()
     ap.active(True)
     ap.config(essid=ssid, authmode=network.AUTH_WPA_WPA2_PSK, password=psk)
@@ -123,6 +127,9 @@ def run():
         dprint("ap_session: SoftAP failed:", e, "mem_free", gc.mem_free())
         dprint("ap_session: hand back to main.py")
         _stop_ap(ap)
+        return
+    if ap is None:
+        dprint("ap_session: hand back to main.py")
         return
 
     try:

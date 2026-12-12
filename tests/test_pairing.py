@@ -1,4 +1,4 @@
-"""Host tests for pairing helpers (v0.3.1)."""
+"""Host tests for pairing helpers (v0.3.2)."""
 
 import importlib.util
 import json
@@ -9,13 +9,14 @@ from unittest.mock import MagicMock, patch
 import credentials
 import pairing
 from http import HttpAuthError, http_result_for_status, is_http_auth_error
+import pairing_portal
 from pairing_portal import PairingPortal, generate_pairing_html, parse_pair_form
 from rgb import set_all_pixels
 from settings import IDENTIFY_GREEN
 
 
 def test_firmware_version():
-    assert pairing.FIRMWARE_VERSION == "0.3.1"
+    assert pairing.FIRMWARE_VERSION == "0.3.2"
 
 
 def test_claim_url_default_is_production_v1():
@@ -469,3 +470,65 @@ def test_pairing_portal_show_leds_all_six_yellow_then_shutdown_cuts_vcc():
     assert all(p[0] > 0 and p[1] > 0 and p[2] == 0 for p in np.data)
     fsm.shutdown()
     vcc.off.assert_called()
+
+
+def test_claim_attempts_ntp_before_tls(monkeypatch):
+    """House Wi-Fi is up. NTP runs before the claim TLS handshake."""
+    import asyncio
+    import sys
+
+    order = []
+
+    async def connect():
+        order.append("wifi")
+        return True
+
+    def settime():
+        order.append("ntp")
+
+    async def post(url, body, timeout=12):
+        order.append("tls")
+        return '{"device_id":"dev","device_token":"tok"}'
+
+    ntp = types.ModuleType("ntptime")
+    ntp.settime = settime
+    ntp.timeout = 0
+    monkeypatch.setitem(sys.modules, "ntptime", ntp)
+    monkeypatch.setattr("network_helper.async_do_connect", connect)
+    monkeypatch.setattr("http.async_http_post", post)
+    monkeypatch.setattr("http.sync_clock_for_tls", lambda: True)
+    monkeypatch.setattr("credentials.store_credentials", lambda *_a, **_k: None)
+    monkeypatch.setattr("credentials.chip_id_hex", lambda: "aabbccddeeff")
+
+    ok = asyncio.run(pairing_portal._finish_claim({"code": "ABCD2345"}))
+    assert ok is True
+    assert order == ["wifi", "ntp", "tls"]
+
+
+def test_claim_does_not_open_tls_when_the_clock_stays_unset(monkeypatch):
+    import asyncio
+    import sys
+
+    posts = []
+
+    async def connect():
+        return True
+
+    def settime():
+        raise OSError("ntp closed")
+
+    async def post(url, body, timeout=12):
+        posts.append(url)
+        return None
+
+    ntp = types.ModuleType("ntptime")
+    ntp.settime = settime
+    ntp.timeout = 0
+    monkeypatch.setitem(sys.modules, "ntptime", ntp)
+    monkeypatch.setattr("network_helper.async_do_connect", connect)
+    monkeypatch.setattr("http.async_http_post", post)
+    monkeypatch.setattr("http.sync_clock_for_tls", lambda: False)
+
+    ok = asyncio.run(pairing_portal._finish_claim({"code": "ABCD2345"}))
+    assert ok is False
+    assert posts == []

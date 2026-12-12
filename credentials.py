@@ -531,12 +531,8 @@ def default_ap_psk(device_id):
 
 
 def get_ap_psk():
-    """SoftAP WPA2-PSK: NVS ap_psk, else claimed-legacy FB+device_id."""
-    psk = load_ap_psk()
-    if psk:
-        return psk
-    data = load_credentials() or {}
-    return default_ap_psk(data.get("device_id") or "")
+    """SoftAP WPA2-PSK from NVS. None when no join password is stored."""
+    return load_ap_psk()
 
 
 def get_ap_unlock_pin(device_id=None):

@@ -217,12 +217,16 @@ class PairingPortal:
         if self.existing_ap is not None:
             self.ap = self.existing_ap
         else:
+            psk = get_ap_psk()
+            if psk is None:
+                dprint("pairing: no SoftAP join password")
+                return
             self.ap = start_softap(
                 essid=ap_ssid(),
                 ip=AP_IP,
                 subnet=AP_SUBNET,
                 authmode=network.AUTH_WPA_WPA2_PSK,
-                password=get_ap_psk(),
+                password=psk,
                 settle_ms=300,
                 retries=3,
             )
@@ -338,6 +342,9 @@ def _bringup():
     from credentials import get_ap_psk
 
     psk = get_ap_psk()
+    if psk is None:
+        dprint("pairing: no SoftAP join password")
+        return None
     ap = start_softap(
         essid=ap_ssid(),
         ip=AP_IP,
@@ -361,6 +368,20 @@ async def _finish_claim(result):
 
     if not await async_do_connect():
         dprint("pairing: home Wi-Fi failed")
+        return False
+    # Set the clock before the claim TLS handshake. A stale RTC can look new
+    # enough to skip NTP, and a certificate date check would then fail.
+    try:
+        import ntptime
+
+        ntptime.timeout = 5
+        ntptime.settime()
+    except Exception as e:
+        dprint("pairing: ntp", e)
+    from http import sync_clock_for_tls
+
+    if not sync_clock_for_tls():
+        dprint("pairing: clock not set")
         return False
     cred = load_credentials() or {}
     api_base = load_api_url() or cred.get("api_url") or "https://api.flipbuddy.app/v1/api/"
@@ -428,6 +449,10 @@ def run():
     import uasyncio as asyncio
     from network_helper import prepare_for_softap
 
+    if get_ap_psk() is None:
+        dprint("pairing: no SoftAP join password")
+        return
+
     ap = None
     try:
         prepare_for_softap()
@@ -435,6 +460,9 @@ def run():
     except OSError as e:
         dprint("pairing: SoftAP failed:", e)
         stop_softap()
+        return
+    if ap is None:
+        dprint("pairing: no SoftAP join password")
         return
     try:
         ok = asyncio.run(_portal(ap))

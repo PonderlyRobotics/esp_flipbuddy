@@ -205,7 +205,7 @@ def test_generate_html_empty_logs_renders_as_html_not_type_repr():
     assert "WPA2" in page
     assert "HTTP only" not in page
     assert "open network" not in page
-    assert "FB" in page
+    assert "just fast-track" in page
     assert "last 6" in page
 
 

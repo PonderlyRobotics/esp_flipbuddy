@@ -33,15 +33,15 @@ def test_default_ap_psk_is_fb_plus_factory_pin():
 
 def test_get_ap_psk_ignores_custom_unlock_pin():
     _seed("devABCDEF123456")
-    assert credentials.get_ap_psk() == "FB123456"
+    assert credentials.get_ap_psk() is None
     credentials.set_ap_unlock_pin("mypin99")
     assert credentials.get_ap_unlock_pin() == "MYPIN99"
-    assert credentials.get_ap_psk() == "FB123456"
+    assert credentials.get_ap_psk() is None
 
 
 def test_get_ap_psk_without_credentials():
     credentials._nvs = None
-    assert credentials.get_ap_psk() == "FB000000"
+    assert credentials.get_ap_psk() is None
 
 
 def test_psk_from_file_bytes_json_object_only():

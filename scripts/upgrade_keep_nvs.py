@@ -159,6 +159,22 @@ def _usb_serial(port: str) -> str | None:
     return text or None
 
 
+def _serial_key(text: str | None) -> str:
+    """MAC with colons and a trailing zero pad compare as the same cube."""
+    if not text:
+        return ""
+    hex_only = "".join(ch for ch in text.lower() if ch in "0123456789abcdef")
+    if len(hex_only) >= 12 and set(hex_only[12:]) <= {"0"}:
+        return hex_only[:12]
+    return hex_only or text.strip().lower()
+
+
+def _same_cube(left: str | None, right: str | None) -> bool:
+    if not left or not right:
+        return False
+    return _serial_key(left) == _serial_key(right)
+
+
 def _iter_acm_ports():
     for node in Path("/sys/class/tty").glob("ttyACM*"):
         yield f"/dev/{node.name}"
@@ -166,7 +182,7 @@ def _iter_acm_ports():
 
 def _rom_port_for_serial(serial: str) -> str | None:
     for path in _iter_acm_ports():
-        if _usb_pid(path) == ROM_PID and _usb_serial(path) == serial:
+        if _usb_pid(path) == ROM_PID and _same_cube(_usb_serial(path), serial):
             return path
     return None
 

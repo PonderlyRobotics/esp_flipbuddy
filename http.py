@@ -73,6 +73,73 @@ def _sta_up():
         return False
 
 
+# time.time() on the device is seconds since 2000. Below this, a certificate date cannot be checked.
+CLOCK_OK = 757382400
+
+
+def _remember_clock(now):
+    """Keep a clock that can check a certificate date. NVS namespace clock, key utc."""
+    try:
+        from esp32 import NVS
+
+        nvs = NVS("clock")
+        nvs.set_i32("utc", int(now))
+        nvs.commit()
+    except Exception as e:
+        dprint("clock save", e)
+
+
+def _recall_clock():
+    """Put a stored clock into the RTC. False when that value cannot check a certificate."""
+    import time
+
+    try:
+        from esp32 import NVS
+
+        stored = NVS("clock").get_i32("utc")
+    except Exception:
+        return False
+    if stored < CLOCK_OK:
+        return False
+    try:
+        import machine
+
+        parts = time.localtime(int(stored))
+        machine.RTC().datetime(
+            (parts[0], parts[1], parts[2], parts[6], parts[3], parts[4], parts[5], 0)
+        )
+    except Exception as e:
+        dprint("clock recall", e)
+        return False
+    return time.time() >= CLOCK_OK
+
+
+def sync_clock_for_tls():
+    """NTP when the clock cannot check a certificate date. True only if it can."""
+    import time
+
+    if time.time() >= CLOCK_OK:
+        return True
+    try:
+        import ntptime
+
+        ntptime.timeout = 5
+        ntptime.settime()
+    except Exception as e:
+        dprint("ntp before http", e)
+    if time.time() >= CLOCK_OK:
+        _remember_clock(time.time())
+        return True
+    return _recall_clock()
+
+
+def _clock_ready():
+    if sync_clock_for_tls():
+        return True
+    dprint("clock not set")
+    return False
+
+
 def _extra_headers(headers, skip):
     if not headers:
         return ""
@@ -109,6 +176,8 @@ class HttpSession:
         if self.writer is not None and self.host == host and self.port == port:
             return True
         await self.close()
+        if not _clock_ready():
+            return False
         try:
             reader, writer = await asyncio.wait_for(
                 asyncio.open_connection(host, port, ssl=True, server_hostname=host),
@@ -378,6 +447,8 @@ async def async_http_post(url, data, headers=None, timeout=5):
         # Use asyncio.open_connection which handles non-blocking socket creation and SSL
         dprint(f"Connecting to {host}:{port}...")
         if proto == "https":
+            if not _clock_ready():
+                return None
             # server_hostname is required for SNI
             reader, writer = await asyncio.wait_for(
                 asyncio.open_connection(host, port, ssl=True, server_hostname=host),
@@ -580,6 +651,8 @@ async def async_http_get(url, headers=None, timeout=8):
 
     try:
         if proto == "https":
+            if not _clock_ready():
+                return None
             reader, writer = await asyncio.wait_for(
                 asyncio.open_connection(host, port, ssl=True, server_hostname=host),
                 timeout,

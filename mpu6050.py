@@ -597,7 +597,11 @@ def sensor_init(
 ):
     # Do not wrap runtime args in micropython.const() — that requires compile-time
     # constants and raises SyntaxError: not a constant on stock MicroPython.
-    i2c_bus = I2C(0, scl=Pin(scl_pin), sda=Pin(sda_pin), freq=400000)
+    # 50 ms matches the previous driver's stretch budget. The new driver
+    # otherwise stops SCL after about 2 ms.
+    i2c_bus = I2C(
+        0, scl=Pin(scl_pin), sda=Pin(sda_pin), freq=400000, timeout=50000
+    )
     detector = MPU6050(
         i2c_bus,
         intruppt_pin,

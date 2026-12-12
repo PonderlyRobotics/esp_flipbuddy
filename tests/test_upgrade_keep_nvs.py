@@ -266,6 +266,22 @@ def test_enter_rom_does_not_take_another_cubes_rom(monkeypatch) -> None:
     assert module.enter_rom("/dev/ttyACM0") is None
 
 
+def test_enter_rom_matches_app_serial_to_rom_mac(monkeypatch) -> None:
+    """The app serial is the MAC plus zeros. The ROM prints the MAC with colons."""
+    module = _load()
+    devices = {
+        "/dev/ttyACM0": ("4001", "24587cdb323c0000"),
+    }
+
+    def request(port: str) -> bool:
+        devices["/dev/ttyACM0"] = ("1001", "24:58:7C:DB:32:3C")
+        return True
+
+    _patch_usb(monkeypatch, module, devices)
+    monkeypatch.setattr(module, "_request_bootloader", request)
+    assert module.enter_rom("/dev/ttyACM0") == "/dev/ttyACM0"
+
+
 def test_enter_rom_follows_the_same_serial_to_a_new_tty(monkeypatch) -> None:
     module = _load()
     devices = {

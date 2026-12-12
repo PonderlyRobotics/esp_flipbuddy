@@ -5,7 +5,7 @@ from micropython import const
 # --- Identity ---  Super Mini overlay; do not copy another board's pin numbers.
 HW_FAMILY = "supermini"
 CHIP = "s3"
-FIRMWARE_VERSION = "0.3.1"
+FIRMWARE_VERSION = "0.3.2"
 
 # --- CPU / debug ---
 CPU_FREQ_HZ = const(240000000)

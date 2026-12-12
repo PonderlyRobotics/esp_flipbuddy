@@ -15,7 +15,7 @@ References:
 
 FlipBuddy SoftAP captive portal (SoftAP cutout / AP mode):
 
-- WPA2-PSK join password: FB + last 6 alnum of device_id (HTTP on the AP)
+- WPA2-PSK join password from NVS. No stored password, no SoftAP.
 - Status: time, battery, face map, activity records
 - Unlock with PIN (factory: last 6 alnum of device_id, or custom NVS pin)
 - Unlocked: Wi-Fi profiles, change PIN, LED self-test, lock
@@ -328,6 +328,10 @@ class ApModeFSM(BaseFSM):
             self.ap = self.existing_ap
             dprint("Using pre-started SoftAP", self.ap.ifconfig())
         else:
+            psk = get_ap_psk()
+            if psk is None:
+                dprint("no SoftAP join password")
+                return
             await asyncio.sleep_ms(50)
             gc.collect()
             self.ap = start_softap(
@@ -335,7 +339,7 @@ class ApModeFSM(BaseFSM):
                 ip=AP_IP,
                 subnet=AP_SUBNET,
                 authmode=network.AUTH_WPA_WPA2_PSK,
-                password=get_ap_psk(),
+                password=psk,
                 settle_ms=300,
                 retries=3,
             )
@@ -788,10 +792,10 @@ class ApModeFSM(BaseFSM):
                 '<section class="card">'
                 "<h2>Unlock settings</h2>"
                 "<p>Enter the setup PIN to change Wi-Fi, PIN, or run LED test.</p>"
-                '<p class="muted">Join password = <code>FB</code> + last 6 of '
-                "<code>device_id</code>. Default PIN = those last 6 letters/numbers "
-                "(flipbuddy.app / credentials.json), unless you already changed it. "
-                "PIN is not shown on the cube.</p>"
+                '<p class="muted">The join password is the one from '
+                "<code>just fast-track</code>. SoftAP does not start without it. "
+                "Default PIN = the last 6 letters/numbers of <code>device_id</code>, "
+                "unless you already changed it. PIN is not shown on the cube.</p>"
                 '<form method="POST" action="/unlock" class="form">'
                 "<label>Setup PIN"
                 '<input name="pin" type="password" maxlength="16" autocomplete="one-time-code" '

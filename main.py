@@ -287,25 +287,26 @@ def _peaks_for(leds):
     return peaks
 
 
+# Blink half is 128 steps. That frame time is what looks smooth.
+_BLINK_STEP_MS = max(1, (CONFIRM_BLINK_MS // 2) // 128)
+# Outgoing preview pixel. Short enough that settle can still follow the cube.
+_PREVIEW_OFF_MS = 240
+
+
 async def _quad_fall(np, peaks, total_ms, steps):
-    steps = int(steps) or 1
-    step_delay = int(total_ms / steps)
-    if step_delay < 1:
-        step_delay = 1
-    spent = 0
-    last = steps - 1
+    """Ease to black at the blink's frame time. A 15 ms step looks stepped."""
+    fine = max(1, int(total_ms) // _BLINK_STEP_MS)
+    steps = max(int(steps) or 1, fine)
+    base = int(total_ms) // steps
+    if base < 1:
+        base = 1
+    extra = int(total_ms) - base * steps
     for step in range(steps + 1):
         scale = 1.0 - ease_in_out_quad(step / steps)
         _paint_scaled(np, peaks, scale)
         if step >= steps:
             break
-        delay = step_delay
-        if step == last:
-            delay = int(total_ms) - spent
-            if delay < 1:
-                delay = 1
-        else:
-            spent += delay
+        delay = base + (1 if step < extra else 0)
         await _envelope_sleep_ms(delay)
 
 
@@ -1248,7 +1249,7 @@ class ActiveFSM(BaseFSM):
         self.sleep_ms = int(seconds) * 1000
 
     async def show_tracking_off_led(self):
-        """Disabled cue: rapid red on upward face (triad if cutout). Finalize open session."""
+        """Disabled cue: four red flashes on the top pixel. Finalize an open session."""
         wdt_feed()
         has_open = False
         for face in self.tracker.running.get("faces", []):
@@ -1262,74 +1263,12 @@ class ActiveFSM(BaseFSM):
         # Check-back uses tracking_off_check_s when set, else upload_frequency.
         # A bump does not restart that deadline.
         self._set_tracking_off_sleep(wake_reason() == PIN_WAKE)
-        face_name = self.face_obj.orientation if self.face_obj else None
-        if face_name is None:
-            with suppress(Exception):
-                s = self._mpu
-                if s is None:
-                    s = sensor_init(
-                        enable_mpu=True,
-                        calibrate=False,
-                        mean=self.config.running["calibration"]["mean"],
-                        stddev=self.config.running["calibration"]["stddev"],
-                        sda_pin=I2C_SDA,
-                        scl_pin=I2C_SCL,
-                        intruppt_pin=MPU_INT_PIN,
-                    )
-                    self._mpu = s
-                face_name = cube_face_upward(s)
-        await self._flash_tracking_off_until_still(face_name)
-
-    def _up_face_name(self, fallback=None):
-        if self._mpu is not None:
-            try:
-                _accel, name = _read_mpu_settle(self._mpu)
-            except Exception:
-                name = None
-            if name:
-                return name
-        if fallback:
-            return fallback
-        face = self.face_obj
-        if face is not None:
-            return getattr(face, "orientation", None)
-        return None
-
-    async def _watch_face_still(self, name, fallback, deadline):
-        """True when name stays up for the live hold. False when the face changes."""
-        start = time.ticks_ms()
-        period = 1000 // SETTLE_HZ
-        while time.ticks_diff(deadline, time.ticks_ms()) > 0:
-            wdt_feed()
-            if self._up_face_name(fallback) != name:
-                return False
-            if time.ticks_diff(time.ticks_ms(), start) >= SETTLE_STILL_MS:
-                return True
-            await _nap_ms(period)
-        return False
-
-    async def _flash_tracking_off_until_still(self, fallback=None):
-        """Four red flashes, then watch. A still face is one burst.
-
-        A new face name flashes four times again and the 1500 ms wait starts over.
-        No Wi-Fi here, and no separate top-pixel burst before the face is known.
-        """
-        deadline = time.ticks_add(time.ticks_ms(), SETTLE_TIMEOUT_S * 1000)
-        period = 1000 // SETTLE_HZ
-        while time.ticks_diff(deadline, time.ticks_ms()) > 0:
-            wdt_feed()
-            name = self._up_face_name(fallback)
-            if not name:
-                await _nap_ms(period)
-                continue
-            await blink_tracking_off(
-                self.np_obj,
-                self.np_vcc,
-                face=name,
-                cycles=TRACKING_OFF_FLASHES,
-            )
-            if await self._watch_face_still(name, fallback, deadline):
-                return
+        await blink_tracking_off(
+            self.np_obj,
+            self.np_vcc,
+            face="top",
+            cycles=TRACKING_OFF_FLASHES,
+        )
 
     def _should_live_preview(self):
         """Dashboard watching + tracking on. S3 often only TIMER-wakes (no GPIO DS)."""
@@ -1491,8 +1430,10 @@ class ActiveFSM(BaseFSM):
         if self._preview_face is face:
             return
         if self._preview_face is not None:
+            old = self._preview_face.led
             with suppress(asyncio.CancelledError):
-                await self._preview_face.led.inactive()
+                await fade_led_black(self.np_obj, old, _PREVIEW_OFF_MS)
+            old.status = "INACTIVE"
         self._preview_face = face
         led = face.led
         led.status = "ACTIVE"
@@ -1501,10 +1442,16 @@ class ActiveFSM(BaseFSM):
         self._kick_live_preview(face)
 
     async def _clear_preview(self):
-        if self._preview_face is not None:
-            with suppress(asyncio.CancelledError):
-                await self._preview_face.led.inactive()
-            self._preview_face = None
+        face = self._preview_face
+        if face is None:
+            return
+        self._preview_face = None
+        # The stable hold paints this same pixel next. A fade here would dip it.
+        if self.face_obj is face:
+            return
+        with suppress(asyncio.CancelledError):
+            await fade_led_black(self.np_obj, face.led, _PREVIEW_OFF_MS)
+        face.led.status = "INACTIVE"
 
     async def settle_face(self):
         """5 Hz MPU preview while watched. Commit after SETTLE_STILL_MS (1500) still.
@@ -1532,8 +1479,8 @@ class ActiveFSM(BaseFSM):
         # Gyro IRQ also reads I2C; stop it so settle samples are not delayed.
         with suppress(Exception):
             s.irq_stop()
-        # Watched includes a timer wake. A stale hint stays on two samples.
-        if not self._should_live_preview():
+        # A self-wake only blinks later. The solid preview is a hand pickup.
+        if wake_reason() != PIN_WAKE or not self._should_live_preview():
             _read_mpu_settle(s)
             _accel, face = _read_mpu_settle(s)
             self.face_obj = self._face_from_name(face)
@@ -1584,6 +1531,43 @@ class ActiveFSM(BaseFSM):
         await self._clear_preview()
         self.face_obj = None
 
+    def _remember_detect_sample(self, sample, sensor):
+        accel = None if not sample else sample[0]
+        if self.face_obj is not None:
+            dprint("FACE detect settled", self.face_obj.orientation, accel)
+            return
+        face_name = sample[1] if sample else cube_face_upward(sensor)
+        dprint("FACE detect read", face_name, accel)
+        self.face_obj = getattr(self.tracker, face_name, None)
+
+    async def _cue_detected_face(self):
+        """Low-battery lamp, then SoftAP or the USB-cutout stop blink."""
+        orient = self.face_obj.orientation
+        batt = None
+        try:
+            batt = read_battery_voltage(
+                self.adc_vin, capacity_mah=DEFAULT_BAT_CAPACITY
+            )
+        except Exception as exc:
+            dprint("FACE detect battery", exc)
+        percent = 100
+        if batt is not None:
+            dprint("FACE detect", orient, "V", batt["adjusted_voltage_v"])
+            percent = batt["battery_percentage"]
+        if orient == "out_margin":
+            # error_led() paints every other pixel. A missed face was turning the
+            # whole cube on after the activity-face solid.
+            dprint("FACE out_margin, leaving pixels off")
+        elif percent < 30:
+            dprint("FACE low battery", percent)
+            await self.face_obj.led.error_led(status=True, color_hex="#EC1169")
+
+        if face_is_softap(self.face_obj, self.tracker):
+            show_softap_indicator(self.np_obj, self.face_obj.orientation)
+        elif face_is_stop(self.face_obj, self.tracker) and orient == "front_cutout":
+            previous = self.tracker.active_face or ""
+            await self._play_stop_blink(previous)
+
     async def detect_face(self):
         dprint("Detecting upward face...")
         self.np_vcc.on()
@@ -1607,39 +1591,14 @@ class ActiveFSM(BaseFSM):
             sample = _read_mpu_settle(s)
         except Exception as exc:
             dprint("FACE detect read fail", exc)
-        if self.face_obj is None:
-            face_name = sample[1] if sample else cube_face_upward(s)
-            dprint("FACE detect read", face_name, None if not sample else sample[0])
-            self.face_obj = getattr(self.tracker, face_name, None)
-        else:
-            dprint(
-                "FACE detect settled",
-                self.face_obj.orientation,
-                None if not sample else sample[0],
-            )
+        self._remember_detect_sample(sample, s)
         # Leaving the SoftAP cutout clears AP one-shot cooldown.
         if not face_is_softap(self.face_obj, self.tracker):
             clear_ap_cooldown()
         if self.face_obj is None:
             dprint("FACE detect no face object")
-        else:
-            # error_led() paints every other pixel. A missed face was turning the
-            # whole cube on after the activity-face solid.
-            orient = self.face_obj.orientation
-            volts = read_battery_voltage(
-                self.adc_vin, capacity_mah=DEFAULT_BAT_CAPACITY
-            )["adjusted_voltage_v"]
-            dprint("FACE detect", orient, "V", volts)
-            if orient == "out_margin":
-                dprint("FACE out_margin, leaving pixels off")
-            elif volts < 3.3:
-                dprint("FACE low battery", volts)
-
-            if face_is_softap(self.face_obj, self.tracker):
-                show_softap_indicator(self.np_obj, self.face_obj.orientation)
-            elif face_is_stop(self.face_obj, self.tracker):
-                previous = self.tracker.active_face or ""
-                await self._play_stop_blink(previous)
+            return
+        await self._cue_detected_face()
         # Stay in normal measure mode. Low-power DMP waits for deep sleep.
         # A read after that switch does not follow the face during this cycle.
 
@@ -1844,7 +1803,6 @@ class ActiveFSM(BaseFSM):
         await self._stop_repeating(led)
         current = getattr(self.face_obj, "orientation", "") or ""
         led.cycles = blink_cycles(previous, current)
-        led.duration_ms = CONFIRM_BLINK_MS
         led._stop = False
         triad = cutout_indices(current)
         if triad:
@@ -1926,27 +1884,29 @@ class ActiveFSM(BaseFSM):
         dprint("Deciding if upload is needed...")
 
         wdt_feed()
-        batt = read_battery_voltage(self.adc_vin, capacity_mah=DEFAULT_BAT_CAPACITY)
-        usb_connected = batt["adjusted_voltage_v"] > USB_VOLTAGE_THRESHOLD
         has_log = self.tracker.tracking_log_nonempty()
         last_upload = self.tracker.running.get("last_config_uploaded", "")
+        usb_connected = False
+        volts = None
         if self.is_tracking_off():
-            upload_freq = self._tracking_off_interval()
+            # No radio while tracking is off. A log, USB, or a due timer stays local.
+            need_upload = False
+            self._set_tracking_off_sleep(wake_reason() == PIN_WAKE)
         else:
+            try:
+                volts = read_battery_voltage(
+                    self.adc_vin, capacity_mah=DEFAULT_BAT_CAPACITY
+                )["adjusted_voltage_v"]
+                usb_connected = volts > USB_VOLTAGE_THRESHOLD
+            except Exception:
+                usb_connected = False
             upload_freq = self.config.running["settings"].get(
                 "upload_frequency", DEFAULT_UPLOAD_FRQ
             )
-        time_since_upload = (
-            time.time() - str_to_epoch(last_upload) if last_upload else float("inf")
-        )
-        upload_due = last_upload == "" or time_since_upload >= upload_freq
-        if self.is_tracking_off():
-            # Pending log or USB radios even on a bump. An empty log on
-            # motion does not. A timer wake radios when the interval is due.
-            motion = wake_reason() == PIN_WAKE
-            need_upload = has_log or usb_connected or (upload_due and not motion)
-            self._set_tracking_off_sleep(motion)
-        else:
+            time_since_upload = (
+                time.time() - str_to_epoch(last_upload) if last_upload else float("inf")
+            )
+            upload_due = last_upload == "" or time_since_upload >= upload_freq
             need_upload = (
                 upload_due
                 or face_is_stop(self.face_obj, self.tracker)
@@ -1963,7 +1923,7 @@ class ActiveFSM(BaseFSM):
             "has_log=",
             has_log,
             "v=",
-            batt.get("adjusted_voltage_v"),
+            volts,
         )
 
     def _hold_post_turn(self, name, seen, seen_since):
@@ -2298,21 +2258,32 @@ async def _run_active_then_upload():
         await _cancel_task(watch)
 
 
+def cold_boot_skips_radio(active, identify):
+    """True when tracking is off and identify is off. That cold boot has no radio."""
+    return active is False and not identify
+
+
 async def main():
     if reset_cause() == DEEPSLEEP_RESET:
         if wake_reason() == PIN_WAKE:
             dprint("Woke from deep sleep via pin!")
         await _run_active_then_upload()
+        return
 
-    else:
-        # Cold boot / soft reset / hard reset: WiFi + NTP + remote config
-        boot = BootFSM(config, tracker, np_obj, adc_vin, np_vcc)
-        await boot.run()
-        # USB often cannot DEEPSLEEP_RESET. Confirm green must still run.
-        from pairing import pairing_identify_on
+    from pairing import pairing_identify_on
 
-        if pairing_identify_on(config):
-            await _run_active_then_upload()
+    identify = pairing_identify_on(config)
+    active = config.running["settings"].get("active", True)
+    if cold_boot_skips_radio(active, identify):
+        dprint("snooze boot: no radio")
+        await _run_active_then_upload()
+        return
+    # Cold boot / soft reset / hard reset: WiFi + NTP + remote config
+    boot = BootFSM(config, tracker, np_obj, adc_vin, np_vcc)
+    await boot.run()
+    # USB often cannot DEEPSLEEP_RESET. Confirm green must still run.
+    if identify:
+        await _run_active_then_upload()
 
 
 async def _unclaimed_motion_deep_sleep():

@@ -346,6 +346,64 @@ def test_unclaimed_main_uses_motion_deep_sleep_not_repl_loop():
     assert "while True:" not in portal.split("def run():", 1)[1]
 
 
+async def test_cold_boot_tracking_off_skips_radio():
+    """Tracking off and no identify skips BootFSM. Identify or active still boots."""
+    assert main.cold_boot_skips_radio(False, False) is True
+    assert main.cold_boot_skips_radio(False, True) is False
+    assert main.cold_boot_skips_radio(True, False) is False
+    assert main.cold_boot_skips_radio(True, True) is False
+
+    cfg = make_fake_config()
+    main.config = cfg
+    main.tracker = make_fake_tracker()
+    main.np_obj = make_fake_np()
+    main.np_vcc = MagicMock()
+    main.adc_vin = make_fake_adc()
+
+    async def _cold(active, identify):
+        cfg.running["settings"]["active"] = active
+        cfg.running["settings"]["pairing_identify"] = identify
+        boot = MagicMock()
+        boot.run = AsyncMock()
+        run = AsyncMock()
+        with (
+            patch.object(main, "reset_cause", return_value=0),
+            patch.object(main, "BootFSM", return_value=boot) as ctor,
+            patch.object(main, "_run_active_then_upload", run),
+        ):
+            await main.main()
+        return ctor, run
+
+    ctor, run = await _cold(False, False)
+    ctor.assert_not_called()
+    run.assert_awaited_once()
+
+    ctor, run = await _cold(False, True)
+    ctor.assert_called_once()
+    run.assert_awaited_once()
+
+    ctor, run = await _cold(True, False)
+    ctor.assert_called_once()
+    run.assert_not_awaited()
+
+    ctor, run = await _cold(True, True)
+    ctor.assert_called_once()
+    run.assert_awaited_once()
+
+    boot = MagicMock()
+    boot.run = AsyncMock()
+    run = AsyncMock()
+    with (
+        patch.object(main, "reset_cause", return_value=main.DEEPSLEEP_RESET),
+        patch.object(main, "wake_reason", return_value=0),
+        patch.object(main, "BootFSM", return_value=boot) as ctor,
+        patch.object(main, "_run_active_then_upload", run),
+    ):
+        await main.main()
+    ctor.assert_not_called()
+    run.assert_awaited_once()
+
+
 async def test_bootfsm_offline_when_wifi_fails():
     """No Wi‑Fi: skip NTP/cloud, keep offline defaults, deep sleep (no reset loop)."""
     with (
@@ -503,10 +561,11 @@ def _assert_still_hold(clock):
 
 
 async def test_activefsm_settle_timer_wake_previews_when_watched():
-    """S3 often TIMER-wakes; watched cubes still run the preview settle loop."""
+    """A self-wake does not light a solid face before the single blink."""
     cfg = make_fake_config()
     trk = make_fake_tracker()
     trk.front.activity_id = "act-sleep"
+    trk.front.led.status = "INACTIVE"
     active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
     samples = [((0.0, 1.0, 0.0), "front")] * 3
     sess = MagicMock()
@@ -520,8 +579,8 @@ async def test_activefsm_settle_timer_wake_previews_when_watched():
         await active.settle_face()
     connect.assert_not_called()
     assert active.face_obj is trk.front
-    assert trk.front.led.status == "ACTIVE"
-    _assert_still_hold(clock)
+    assert trk.front.led.status != "ACTIVE"
+    assert clock.ms < 1500
 
 
 async def test_activefsm_settle_commits_assigned_face_after_still_hold():
@@ -601,7 +660,7 @@ async def test_detect_face_reuses_mpu_from_settle():
         patch("main.esp32.wake_on_ext0"),
         patch(
             "main.read_battery_voltage",
-            return_value={"adjusted_voltage_v": 3.7},
+            return_value={"adjusted_voltage_v": 3.7, "battery_percentage": 50},
         ),
         patch("main.clear_ap_cooldown"),
         patch("main.wdt_feed"),
@@ -609,6 +668,56 @@ async def test_detect_face_reuses_mpu_from_settle():
         await active.detect_face()
     si.assert_not_called()
     mpu.enable_low_power_dmp_motion_detection.assert_not_called()
+
+
+async def test_low_battery_lamp_under_30_not_margin():
+    """Under 30 percent lamps that face. 30 and out_margin do not."""
+    cfg = make_fake_config()
+    trk = make_fake_tracker()
+    trk.front.led.error_led = AsyncMock()
+    trk.out_margin.led.error_led = AsyncMock()
+    active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
+    active._mpu = MagicMock(_int_pin=MagicMock())
+
+    async def _detect(face, percent):
+        active.face_obj = face
+        reader = MagicMock(
+            return_value={
+                "adjusted_voltage_v": 3.6,
+                "battery_percentage": percent,
+            }
+        )
+        with (
+            patch("main.read_battery_voltage", reader),
+            patch("main.esp32.wake_on_ext0"),
+            patch("main.clear_ap_cooldown"),
+            patch("main.wdt_feed"),
+            patch(
+                "main._read_mpu_settle",
+                return_value=((0.0, 0.0, 1.0), face.orientation),
+            ),
+        ):
+            await active.detect_face()
+        return reader
+
+    reader = await _detect(trk.front, 29)
+    assert reader.call_count == 1
+    trk.front.led.error_led.assert_awaited_with(status=True, color_hex="#EC1169")
+
+    trk.front.led.error_led.reset_mock()
+    reader = await _detect(trk.front, 30)
+    assert reader.call_count == 1
+    trk.front.led.error_led.assert_not_called()
+
+    reader = await _detect(trk.out_margin, 29)
+    assert reader.call_count == 1
+    trk.out_margin.led.error_led.assert_not_called()
+    trk.front.led.error_led.assert_not_called()
+
+    trk.front.led.error_led.reset_mock()
+    reader = await _detect(trk.front, 100)
+    assert reader.call_count == 1
+    trk.front.led.error_led.assert_not_called()
 
 
 async def test_settle_face_reuses_existing_mpu():
@@ -761,31 +870,20 @@ async def test_tracking_off_uses_profile_sleep_and_upward_face_led():
     assert active.is_tracking_off() is True
     first = next(t for t in active.rules[active.S_FACE_INDICATOR] if t.condition())
     assert first.next_state == active.S_TRACKING_OFF
-    clock = _SettleClock()
-    blinks = {"n": 0, "at": 0}
+    blinks = {"n": 0}
 
     async def _blink(*_a, **kwargs):
         assert kwargs.get("cycles") == 4
-        assert kwargs.get("face") == "front"
+        assert kwargs.get("face") == "top"
         blinks["n"] += 1
-        clock.ms += 800
-        blinks["at"] = clock.ms
-
-    async def _sleep_ms(n):
-        clock.ms += int(n)
 
     with (
         patch("main.blink_tracking_off", _blink),
         patch("main.async_do_connect", new_callable=AsyncMock) as connect,
-        patch("main.asyncio.sleep_ms", _sleep_ms, create=True),
-        patch.object(main.time, "ticks_ms", clock.ticks_ms),
-        patch.object(main.time, "ticks_diff", clock.ticks_diff),
-        patch.object(main.time, "ticks_add", clock.ticks_add),
     ):
         await active.show_tracking_off_led()
     connect.assert_not_called()
     assert blinks["n"] == 1
-    assert clock.ms - blinks["at"] >= 1500
     assert active.sleep_ms == 300_000
 
 
@@ -799,31 +897,18 @@ async def test_tracking_off_does_not_enter_softap():
     chosen = next(t for t in checked if t.condition())
     assert chosen.next_state == active.S_TRACKING_OFF
     seen = []
-    clock = _SettleClock()
-    marks = {"at": 0}
 
     async def _blink(*_a, **kwargs):
         assert kwargs.get("cycles") == 4
         seen.append(kwargs.get("face"))
-        clock.ms += 800
-        marks["at"] = clock.ms
-
-    async def _sleep_ms(n):
-        clock.ms += int(n)
 
     with (
         patch("main.blink_tracking_off", _blink),
         patch("main.async_do_connect", new_callable=AsyncMock) as connect,
-        patch("main.asyncio.sleep_ms", _sleep_ms, create=True),
-        patch.object(main.time, "ticks_ms", clock.ticks_ms),
-        patch.object(main.time, "ticks_diff", clock.ticks_diff),
-        patch.object(main.time, "ticks_add", clock.ticks_add),
     ):
         await active.show_tracking_off_led()
     connect.assert_not_called()
-    assert seen == ["back_cutout"]
-    assert "top" not in seen
-    assert clock.ms - marks["at"] >= 1500
+    assert seen == ["top"]
 
 
 async def test_tracking_off_motion_skips_wifi_timer_checks_config():
@@ -837,18 +922,27 @@ async def test_tracking_off_motion_skips_wifi_timer_checks_config():
     else:
         trk.running["tracking_log"] = {}
     active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
+    reader = MagicMock(return_value={"adjusted_voltage_v": 3.7})
     with (
         patch("main.wake_reason", return_value=main.PIN_WAKE),
-        patch("main.read_battery_voltage", return_value={"adjusted_voltage_v": 3.7}),
+        patch("main.read_battery_voltage", reader),
     ):
         await active.decide_upload()
     assert active.need_upload is False
     with (
         patch("main.wake_reason", return_value=0),
-        patch("main.read_battery_voltage", return_value={"adjusted_voltage_v": 3.7}),
+        patch("main.read_battery_voltage", reader),
     ):
         await active.decide_upload()
-    assert active.need_upload is True
+    assert active.need_upload is False
+    reader.return_value = {"adjusted_voltage_v": 4.5}
+    with (
+        patch("main.wake_reason", return_value=main.PIN_WAKE),
+        patch("main.read_battery_voltage", reader),
+    ):
+        await active.decide_upload()
+    assert active.need_upload is False
+    reader.assert_not_called()
 
 
 def _uploaded_seconds_ago(seconds):
@@ -881,7 +975,7 @@ async def test_decide_upload_tracking_on_stop_face_needs_upload():
 
 
 async def test_tracking_off_pending_log_uploads_on_pin_wake():
-    """Tracking off still radios when a real log entry is waiting, even on a bump."""
+    """Tracking off does not radio, even when a log entry is waiting on a bump."""
     cfg = make_fake_config()
     cfg.running["settings"]["active"] = False
     cfg.running["settings"]["upload_frequency"] = 300
@@ -894,15 +988,14 @@ async def test_tracking_off_pending_log_uploads_on_pin_wake():
     }
     assert trk.tracking_log_nonempty() is True
     active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
+    reader = MagicMock(return_value={"adjusted_voltage_v": 3.7})
     with (
         patch("main.wake_reason", return_value=main.PIN_WAKE),
-        patch(
-            "main.read_battery_voltage",
-            return_value={"adjusted_voltage_v": 3.7},
-        ),
+        patch("main.read_battery_voltage", reader),
     ):
         await active.decide_upload()
-    assert active.need_upload is True
+    assert active.need_upload is False
+    reader.assert_not_called()
 
 
 async def test_tracking_off_empty_log_lists_skip_on_pin_wake():
@@ -915,15 +1008,14 @@ async def test_tracking_off_empty_log_lists_skip_on_pin_wake():
     trk.running["tracking_log"] = {"front": [], "back": []}
     assert trk.tracking_log_nonempty() is False
     active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
+    reader = MagicMock(return_value={"adjusted_voltage_v": 3.7})
     with (
         patch("main.wake_reason", return_value=main.PIN_WAKE),
-        patch(
-            "main.read_battery_voltage",
-            return_value={"adjusted_voltage_v": 3.7},
-        ),
+        patch("main.read_battery_voltage", reader),
     ):
         await active.decide_upload()
     assert active.need_upload is False
+    reader.assert_not_called()
 
 
 def _quiet_indicator_leds(trk):
@@ -1285,7 +1377,7 @@ async def test_start_tracking_timer_fades_once_without_hold():
         patch("main._nap_ms", _fast_nap),
     ):
         await active.start_tracking()
-    trk.front.led.inactive.assert_awaited()
+    trk.front.led.inactive.assert_not_awaited()
     trk.front.led.active.assert_not_called()
     trk.front.led.blinking_effect.assert_not_awaited()
     assert sum(naps) == 4000
@@ -1400,6 +1492,24 @@ class _PeakLed:
         self.b_upper_calibrated = rgb[2] * 1023 / 255
 
 
+async def test_preview_switch_fades_the_previous_pixel():
+    """Leaving a preview pixel eases out. It does not snap off."""
+    cfg = make_fake_config()
+    trk = make_fake_tracker()
+    trk.front.activity_id = "act-front"
+    trk.right.activity_id = "act-right"
+    active = ActiveFSM(cfg, trk, _EnvelopeNP(), make_fake_adc(), MagicMock())
+    seen = []
+
+    async def _fade(np, led, ms, steps=None):
+        seen.append((getattr(led, "led_index", None), ms))
+
+    with patch("main.fade_led_black", _fade):
+        await active._preview_switch("front")
+        await active._preview_switch("right")
+    assert seen == [(trk.front.led.led_index, main._PREVIEW_OFF_MS)]
+
+
 async def test_activity_envelope_snaps_holds_and_falls():
     sleeps = []
 
@@ -1411,8 +1521,10 @@ async def test_activity_envelope_snaps_holds_and_falls():
     with patch("main.asyncio.sleep_ms", _sleep_ms, create=True):
         await activity_wake_envelope(np, [led])
     assert sleeps[0] == 1000
-    assert len(sleeps) == 129
+    # Same frame time as the blink (about 6 ms), and the fall still lasts 3 s.
+    assert len(sleeps) > 129
     assert sum(sleeps[1:]) == 3000
+    assert max(sleeps[1:]) <= 8
     assert np.frames[0][0] == (255, 0, 0)
     assert np.frames[0][1:] == ((0, 0, 0),) * 5
     assert np.frames[-1][0] == (0, 0, 0)
@@ -1420,42 +1532,25 @@ async def test_activity_envelope_snaps_holds_and_falls():
 
 
 async def test_tracking_off_reflashes_when_the_face_changes():
+    """One top burst. Turning the cube does not flash again."""
     cfg = make_fake_config()
     cfg.running["settings"]["active"] = False
     trk = make_fake_tracker()
     active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
     active.face_obj = trk.front
-    active._mpu = MagicMock()
-    clock = _SettleClock()
-    reads = {"n": 0}
     seen = []
-
-    def _read(*_a, **_k):
-        reads["n"] += 1
-        name = "front" if reads["n"] <= 1 else "right"
-        return ((0.0, 1.0, 0.0), name)
 
     async def _blink(*_a, **kwargs):
         assert kwargs.get("cycles") == 4
         seen.append(kwargs.get("face"))
-        clock.ms += 800
-
-    async def _sleep_ms(n):
-        clock.ms += int(n)
 
     with (
-        patch("main._read_mpu_settle", side_effect=_read),
         patch("main.blink_tracking_off", _blink),
         patch("main.async_do_connect", new_callable=AsyncMock) as connect,
-        patch("main.asyncio.sleep_ms", _sleep_ms, create=True),
-        patch.object(main.time, "ticks_ms", clock.ticks_ms),
-        patch.object(main.time, "ticks_diff", clock.ticks_diff),
-        patch.object(main.time, "ticks_add", clock.ticks_add),
     ):
         await active.show_tracking_off_led()
     connect.assert_not_called()
-    assert seen == ["front", "right"]
-    assert "top" not in seen
+    assert seen == ["top"]
 
 
 class _IndicatorReturned(Exception):
@@ -1530,7 +1625,10 @@ async def _run_awake(show, samples=None, wake=None, read=None):
         patch("main.wait_for_connection", new_callable=AsyncMock, return_value=False),
         patch("main.async_do_connect", new_callable=AsyncMock, return_value=False),
         patch("main.sta_is_connected", return_value=False),
-        patch("main.read_battery_voltage", return_value={"adjusted_voltage_v": 3.7}),
+        patch(
+            "main.read_battery_voltage",
+            return_value={"adjusted_voltage_v": 3.7, "battery_percentage": 80},
+        ),
         patch("main.close_cloud_session", new_callable=AsyncMock),
         patch.object(ActiveFSM, "show_face_indicator", show),
         patch.object(ActiveFSM, "_kick_live_preview", lambda self, face: None),
@@ -2057,7 +2155,10 @@ async def test_stop_pose_plays_blink_count_and_stops():
     trk.set_active_face("")
     with (
         patch("main.esp32.wake_on_ext0"),
-        patch("main.read_battery_voltage", return_value={"adjusted_voltage_v": 3.7}),
+        patch(
+            "main.read_battery_voltage",
+            return_value={"adjusted_voltage_v": 3.7, "battery_percentage": 50},
+        ),
         patch("main.clear_ap_cooldown"),
         patch("main.wdt_feed"),
         patch("main.asyncio.sleep", new=_yield_sleep),
@@ -2067,14 +2168,18 @@ async def test_stop_pose_plays_blink_count_and_stops():
     cut.led.active.assert_not_called()
     cut.led.blinking_effect.assert_awaited()
     assert cut.led.cycles == 2
-    assert cut.led.duration_ms == 1548
+    assert cut.led.duration_ms == 1024 * 1.618
+    assert cut.led.duration_ms != main.CONFIRM_BLINK_MS
     assert cut.led.task is None
 
     _quiet_track_led(cut.led)
     trk.set_active_face("front_cutout")
     with (
         patch("main.esp32.wake_on_ext0"),
-        patch("main.read_battery_voltage", return_value={"adjusted_voltage_v": 3.7}),
+        patch(
+            "main.read_battery_voltage",
+            return_value={"adjusted_voltage_v": 3.7, "battery_percentage": 50},
+        ),
         patch("main.clear_ap_cooldown"),
         patch("main.wdt_feed"),
         patch("main.asyncio.sleep", new=_yield_sleep),
@@ -2082,6 +2187,103 @@ async def test_stop_pose_plays_blink_count_and_stops():
         await active.detect_face()
     assert cut.led.cycles == 1
     assert cut.led.task is None
+
+
+async def test_stop_blink_only_on_usb_cutout():
+    """Stop blink is the USB cutout only, and it keeps the Face blink length."""
+    cfg = make_fake_config()
+    trk = make_fake_tracker()
+    cut = trk.front_cutout
+    other = trk.top
+    other.stop_face = True
+    _quiet_track_led(cut.led)
+    _quiet_track_led(other.led)
+    face_ms = 1024 * 1.618
+    assert cut.led.duration_ms == face_ms
+    active = ActiveFSM(cfg, trk, make_fake_np(), make_fake_adc(), MagicMock())
+    active._mpu = MagicMock(_int_pin=MagicMock())
+    active.face_obj = cut
+    trk.set_active_face("")
+    with (
+        patch("main.esp32.wake_on_ext0"),
+        patch(
+            "main.read_battery_voltage",
+            return_value={"adjusted_voltage_v": 3.7, "battery_percentage": 50},
+        ),
+        patch("main.clear_ap_cooldown"),
+        patch("main.wdt_feed"),
+        patch("main.asyncio.sleep", new=_yield_sleep),
+    ):
+        await active.detect_face()
+    cut.led.blinking_effect.assert_awaited()
+    assert cut.led.cycles == 2
+    assert cut.led.duration_ms == face_ms
+    assert cut.led.duration_ms != main.CONFIRM_BLINK_MS
+
+    _quiet_track_led(other.led)
+    active.face_obj = other
+    with (
+        patch("main.esp32.wake_on_ext0"),
+        patch(
+            "main.read_battery_voltage",
+            return_value={"adjusted_voltage_v": 3.7, "battery_percentage": 50},
+        ),
+        patch("main.clear_ap_cooldown"),
+        patch("main.wdt_feed"),
+        patch("main.asyncio.sleep", new=_yield_sleep),
+    ):
+        await active.detect_face()
+    other.led.blinking_effect.assert_not_awaited()
+    assert other.led.duration_ms == face_ms
+
+    cut.stop_face = False
+    cut.softap_face = False
+    trk.running["face_roles"] = {"softap_authoritative": True}
+    assert face_is_stop(cut, trk) is False
+    _quiet_track_led(cut.led)
+    active.face_obj = cut
+    with (
+        patch("main.esp32.wake_on_ext0"),
+        patch(
+            "main.read_battery_voltage",
+            return_value={"adjusted_voltage_v": 3.7, "battery_percentage": 50},
+        ),
+        patch("main.clear_ap_cooldown"),
+        patch("main.wdt_feed"),
+        patch("main.asyncio.sleep", new=_yield_sleep),
+    ):
+        await active.detect_face()
+    cut.led.blinking_effect.assert_not_awaited()
+
+    trk.running["face_roles"] = {"softap_authoritative": False}
+    cut.stop_face = True
+    _quiet_track_led(cut.led)
+    active.face_obj = cut
+    with (
+        patch("main.esp32.wake_on_ext0"),
+        patch("main.read_battery_voltage", side_effect=OSError("adc")),
+        patch("main.clear_ap_cooldown"),
+        patch("main.wdt_feed"),
+        patch("main.asyncio.sleep", new=_yield_sleep),
+    ):
+        await active.detect_face()
+    cut.led.blinking_effect.assert_awaited()
+
+    shown = []
+
+    def _show(_np, orient):
+        shown.append(orient)
+
+    active.face_obj = trk.back_cutout
+    with (
+        patch("main.esp32.wake_on_ext0"),
+        patch("main.read_battery_voltage", side_effect=OSError("adc")),
+        patch("main.show_softap_indicator", _show),
+        patch("main.clear_ap_cooldown"),
+        patch("main.wdt_feed"),
+    ):
+        await active.detect_face()
+    assert shown == ["back_cutout"]
 
 
 def test_quiet_wake_keeps_18s_sleep():
@@ -2417,6 +2619,13 @@ if __name__ == "__main__":
     )
     results.append(
         _run_test(
+            "test_cold_boot_tracking_off_skips_radio",
+            test_cold_boot_tracking_off_skips_radio,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
             "test_bootfsm_offline_when_wifi_fails",
             test_bootfsm_offline_when_wifi_fails,
             is_async=True,
@@ -2475,6 +2684,13 @@ if __name__ == "__main__":
         _run_test(
             "test_detect_face_reuses_mpu_from_settle",
             test_detect_face_reuses_mpu_from_settle,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_low_battery_lamp_under_30_not_margin",
+            test_low_battery_lamp_under_30_not_margin,
             is_async=True,
         )
     )
@@ -2677,6 +2893,13 @@ if __name__ == "__main__":
     )
     results.append(
         _run_test(
+            "test_preview_switch_fades_the_previous_pixel",
+            test_preview_switch_fades_the_previous_pixel,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
             "test_activity_envelope_snaps_holds_and_falls",
             test_activity_envelope_snaps_holds_and_falls,
             is_async=True,
@@ -2791,6 +3014,13 @@ if __name__ == "__main__":
         _run_test(
             "test_stop_pose_plays_blink_count_and_stops",
             test_stop_pose_plays_blink_count_and_stops,
+            is_async=True,
+        )
+    )
+    results.append(
+        _run_test(
+            "test_stop_blink_only_on_usb_cutout",
+            test_stop_blink_only_on_usb_cutout,
             is_async=True,
         )
     )

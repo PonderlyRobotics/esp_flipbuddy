@@ -175,7 +175,7 @@ def test_supermini_pin_map():
     assert settings.CPU_FREQ_HZ == 240000000
     assert settings.DEBUG is False
     assert settings.SETTLE_STILL_MS == 1500
-    assert settings.FIRMWARE_VERSION == "0.3.1"
+    assert settings.FIRMWARE_VERSION == "0.3.2"
     assert settings.DEFAULT_INDICATOR_BLINK_DURATION == 4000
     assert settings.PICKUP_SOLID_MS == 1000
     assert settings.PICKUP_FALL_MS == 3000
