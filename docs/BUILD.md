@@ -129,7 +129,7 @@ JSON from the device page is recovery: `just put-credentials`. `just fast-track`
 
 For other boards, stock MicroPython, or editing modules on the filesystem. Super Mini users who only want a working cube should stay on [fast track](#fast-track-v023). Stock does not download firmware. Apply a new image with USB (`just flash-firmware` or `just diy`).
 
-Get a MicroPython build for your chip and flash size from [micropython.org](https://micropython.org/download/) (**1.28** matches the Release image; 1.27+ usually works on the DIY path). Adjust `justfile` chip, port, and flash size as needed.
+Get a MicroPython build for your chip and flash size from [micropython.org](https://micropython.org/download/) (**1.28** matches the published Release image; 1.27+ usually works on the DIY path). Adjust `justfile` chip, port, and flash size as needed.
 
 ```bash
 esptool --chip esp32s3 --port /dev/ttyACM0 erase-flash

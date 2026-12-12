@@ -12,7 +12,7 @@ I built it so the hours would get written down. Two weeks of actually using it s
 
 The cube logs each flip. LEDs use the colors you set in the free app at [flipbuddy.app](https://flipbuddy.app). [Hackaday wrote about it](https://hackaday.com/2026/08/07/flipbuddy-is-borg-you-will-be-assimilated/).
 
-This repository is the open DIY build. Firmware **0.2.3** (MicroPython **1.28**) is the image I flash and test. I publish it under **Ponderly Robotics** when evenings allow. Treat it as a hobby project, not a product with phone support.
+This repository is the open DIY build. The image on GitHub Releases is firmware **0.2.3** (MicroPython **1.28**). This source tree is **0.3.2** (MicroPython **1.29**, ESP-IDF **5.5.2**) and is not that download yet. I publish it under **Ponderly Robotics** when evenings allow. Treat it as a hobby project, not a product with phone support.
 
 <p align="center">
   <img src="docs/media/hero-desk.png" alt="FlipBuddy cube with activity LED lit" width="220" />

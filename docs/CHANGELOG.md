@@ -4,6 +4,10 @@ Versions follow `pyproject.toml` and the GitHub Release tags (firmware / source 
 
 Current update steps are in [docs/USE.md](./USE.md).
 
+## 0.3.2
+
+MicroPython **1.29** on ESP-IDF **5.5.2**. Bluetooth, ESP-NOW, btree, PPP, and unused frozen modules are out. The app is 282,320 bytes smaller than 0.3.1. HTTPS keeps the `ssl` wrapper. The first claim sets the clock before TLS. The motion chip stays on the previous I2C driver. See [RELEASE_NOTES_v0.3.2.md](./RELEASE_NOTES_v0.3.2.md).
+
 ## 0.3.1
 
 Open-source images no longer download firmware. Updates are `just upgrade` over USB. See [RELEASE_NOTES_v0.3.1.md](./RELEASE_NOTES_v0.3.1.md).

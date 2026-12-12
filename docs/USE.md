@@ -74,7 +74,7 @@ Full SoftAP needs the portal modules on the device: a FlipBuddy **frozen** Relea
 | | |
 |--|--|
 | Join Wi-Fi (after `just fast-track`) | SSID **`FlipBuddy-XXXX`** (last 4 of chip id). Password is the host `ap_psk` (`XXXX XXXX` on screen, type without the space). |
-| Join Wi-Fi (claimed, no host PSK) | SSID **`FlipBuddy`**. Password **`FB` + last 6 alphanumeric of `device_id`** (example ending `…8b5778` → `FB8B5778`). Independent of the portal PIN. |
+| No stored password | SoftAP does not start. Run `just fast-track` or `just gen-ap-psk` first. |
 | Portal URL | [http://10.20.30.40/](http://10.20.30.40/) (captive portal usually opens this) |
 | Session length | About **5 minutes**, then SoftAP stops and the cube deep-sleeps |
 | Transport | **HTTP** on the encrypted radio (no TLS server) |
@@ -82,8 +82,8 @@ Full SoftAP needs the portal modules on the device: a FlipBuddy **frozen** Relea
 
 ### Builder steps
 
-1. Put the **SoftAP cutout** up (opposite the USB-C port). Wait until the phone sees **`FlipBuddy-XXXX`** (or legacy **`FlipBuddy`** if this cube has no host `ap_psk`). Shake to wake if the cube slept.
-2. Join with the 8-character WPA2 password (host `ap_psk`, or `FB` + last 6 of `device_id` on legacy claimed cubes). Serial prints a PSK hint if you have a USB console. If no captive browser popup, open **http://10.20.30.40/**.
+1. Put the **SoftAP cutout** up (opposite the USB-C port). Wait until the phone sees **`FlipBuddy-XXXX`**. Shake to wake if the cube slept. If the network never appears, the cube has no stored join password.
+2. Join with the 8-character WPA2 password from `just fast-track` (`XXXX XXXX`, type it with no space). If no captive browser popup, open **http://10.20.30.40/**.
 3. Unlock with the **setup PIN** (below) if you need to change Wi-Fi or PIN.
 4. Save home SSID and password if needed. Keep **only one phone** on `FlipBuddy` while settings are unlocked ([why](../SECURITY.md#softap-captive-portal-http-pin-wi-fi)).
 5. **Exit:**

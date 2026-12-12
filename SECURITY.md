@@ -52,17 +52,17 @@ If a cube has been offline for a long time and no longer talks to the dashboard,
 
 ## SoftAP captive portal (HTTP, PIN, Wi‑Fi)
 
-When the **SoftAP cutout** is up (`back_cutout`, opposite the USB‑C port, and AP mode is enabled), the cube can soft‑reset into a temporary **WPA2‑PSK** SoftAP and serve a captive portal over **HTTP** at `http://10.20.30.40/`. Claimed cubes without a host `ap_psk` still use SSID **`FlipBuddy`** and password **`FB` + last 6 alphanumeric characters of `device_id`**. After `just gen-ap-psk`, join SSID is **`FlipBuddy-XXXX`** and the password is the printed NVS value (not derived from the MAC). Unclaimed pairing uses that same PSK and has **no PIN**; type home Wi-Fi on a desk you control (HTTP after WPA2 join). Claimed SoftAP maintenance still needs the setup PIN for Wi-Fi writes. It is **not** a hardened remote admin interface.
+When the **SoftAP cutout** is up (`back_cutout`, opposite the USB‑C port, and AP mode is enabled), the cube can soft‑reset into a temporary **WPA2‑PSK** SoftAP and serve a captive portal over **HTTP** at `http://10.20.30.40/`. SoftAP does not start unless a join password is stored. After `just gen-ap-psk` or `just fast-track`, the SSID is **`FlipBuddy-XXXX`** and the password is the printed value (not derived from the device id or the MAC). Unclaimed pairing uses that same password and has **no PIN**; type home Wi-Fi on a desk you control (HTTP after WPA2 join). Claimed SoftAP maintenance still needs the setup PIN for Wi-Fi writes. It is **not** a hardened remote admin interface.
 
 ### Risks (honest)
 
 | Risk | Why it exists |
 |------|----------------|
 | **No TLS on SoftAP** | ESP SoftAP + MicroPython cannot host a meaningful HTTPS cert chain for a local AP. After you join, PIN, Wi‑Fi password, and form bodies travel in **cleartext HTTP on the encrypted SoftAP radio**. |
-| **Join password is derivable** | WPA2 PSK = **`FB` + last 6 alnum of `device_id`**. Anyone who knows your device id (credentials.json / account UI) can join. Serial also prints `SoftAP PSK=` for DIY/USB-console owners. |
+| **Join password is on the cube** | The WPA2 password is the stored `ap_psk`, not a value computed from `device_id`. Anyone who can read that password (the fast-track screen, or a serial console while logs are on) can join. |
 | **PIN over HTTP** | Unlocking settings (or setting a custom PIN) sends the setup PIN in HTTP form posts. A listener already on that SoftAP can capture it for that session. |
 | **Wi‑Fi password over HTTP** | After unlock, saving a home SSID/password also uses cleartext forms. Prefer doing this on a private desk, not a shared café radio environment. |
-| **Factory default PIN is derivable** | Default unlock PIN = **last 6 alphanumeric characters of `device_id`** (uppercased). Same people who can compute the join PSK can compute the factory PIN until you set a custom PIN. |
+| **Factory default PIN is derivable** | Default unlock PIN = **last 6 alphanumeric characters of `device_id`** (uppercased). Anyone who can read `device_id` can compute that PIN until you set a custom one. |
 | **`/reset` is not PIN‑gated** | Physical possession of the cube (SoftAP cutout + SoftAP) is treated as enough to reboot. That is a usability choice; it is not remote reset over the internet. `/reset` still works after PIN lockout. |
 | **Status without unlock** | Time, battery, face map, and local activity summaries are readable without the PIN so the portal stays useful when locked. |
 | **Multi‑client shared unlock** | Unlock is **device‑global for that SoftAP session**, not per phone. After one client unlocks, **any other client already on (or joining) the SoftAP** can POST Wi‑Fi / PIN / LED test without knowing the PIN until idle timeout, lock, or SoftAP end. |
