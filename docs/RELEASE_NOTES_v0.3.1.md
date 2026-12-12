@@ -59,11 +59,13 @@ Do not USB-flash a file named `*-ota-app.bin`. It is not a bootable USB image.
 |------|---------|
 | `esp32_s3_flipbuddy_0.3.1-ota.bin` | **Use this.** USB image. `just upgrade` keeps pairing. `just flash-firmware` erases. |
 | `esp32_s3_flipbuddy_0.3.1.bin` | Factory USB image. |
-| `*.bin.sha256` / `SHA256SUMS` | Checksums, written when the images are built. |
+| `*.bin.sha256` / `SHA256SUMS` | Checksums. |
 
-Expected SHA-256:
+SHA-256 for both USB images (they are the same bytes):
 
-The sums are not in this note yet. They are filled when those two USB images are built. Do not flash a file you have not checked.
+```text
+0ea9b46c23b28fcd3566944eb0bf3bcdf503b51414747eb47b090d6c636f180a
+```
 
 ```bash
 sha256sum -c SHA256SUMS
