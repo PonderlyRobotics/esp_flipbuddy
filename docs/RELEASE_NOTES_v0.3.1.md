@@ -4,7 +4,7 @@
 
 Firmware **0.3.1** is the Super Mini image on the same claim pairing and partition table as **v0.2.3**. It does not download firmware. You update it over USB.
 
-This is not a GitHub Release yet. The files below are the USB images for this version. The copy on GitHub Releases is still **v0.2.3**.
+The files below are the USB images for this version.
 
 If your cube is already on 0.2.x, `just upgrade` writes the new image and leaves the SoftAP password, house Wi-Fi, and pairing claim on the cube. `just flash-firmware` erases the chip. Pair again after that.
 

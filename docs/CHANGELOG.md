@@ -6,7 +6,7 @@ Current update steps are in [docs/USE.md](./USE.md).
 
 ## 0.3.2
 
-MicroPython **1.29** on ESP-IDF **5.5.2**. Bluetooth, ESP-NOW, btree, PPP, and unused frozen modules are out. The app is 282,320 bytes smaller than 0.3.1. HTTPS keeps the `ssl` wrapper. The first claim sets the clock before TLS. The motion chip stays on the previous I2C driver. See [RELEASE_NOTES_v0.3.2.md](./RELEASE_NOTES_v0.3.2.md).
+MicroPython **1.29** on ESP-IDF **5.5.2**. Bluetooth, ESP-NOW, btree, PPP, and unused frozen modules are out. The app is 282,304 bytes smaller than 0.3.1. HTTPS keeps the `ssl` wrapper. The first claim sets the clock before TLS. The motion chip stays on the previous I2C driver. A snooze during the pickup map goes dark, and the tracking-off red follows the face you turn to. See [RELEASE_NOTES_v0.3.2.md](./RELEASE_NOTES_v0.3.2.md).
 
 ## 0.3.1
 
