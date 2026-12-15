@@ -2396,8 +2396,16 @@ async def test_flips_through_margin_during_blink_stay_awake():
         phase["i"] += 1
         return ((0.0, 0.0, -1.0), name)
 
+    async def _quiet_watch(self):
+        # The visit watch shares the test clock. If it runs, it can skip the
+        # blink past every real face and the cube sleeps. This test is the blink.
+        return
+
     try:
-        with patch.object(ActiveFSM, "settle_face", _settle):
+        with (
+            patch.object(ActiveFSM, "settle_face", _settle),
+            patch.object(ActiveFSM, "_face_watch", _quiet_watch),
+        ):
             prep, _ds = await _run_awake(_show, wake=main.PIN_WAKE, read=_read)
         still_running = post.cancelled() is False
     finally:
