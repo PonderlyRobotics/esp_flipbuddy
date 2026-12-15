@@ -56,7 +56,7 @@ After `uv sync`, recipes prefer `.venv` for `python` / `ruff` / `pytest` (same i
 | `just upload` | Copy firmware modules (`device_py`) to the device |
 | `just pull-nvs-state` | Dump config/tracker from NVS to local JSON |
 | `just upgrade` | Write the USB image (`*-ota.bin`). Leaves the SoftAP password, house Wi-Fi, and pairing claim. Does not erase flash. Then copies `main.py`, `settings.py`, and `off_check.py` and resets. |
-| `just flash-firmware` | Erase the whole chip and flash a USB `.bin` (default `esp32_s3_flipbuddy_0.2.3-ota.bin`). Clears pairing. |
+| `just flash-firmware` | Erase the whole chip and flash a USB `.bin` (default `esp32_s3_flipbuddy_0.3.2-ota.bin`). Clears pairing. |
 | `just shell` | Serial console |
 | `just test` | Host tests (`tests/` + `test_fsm.py` via pytest) |
 | `just check` / `just fix` / `just fmt` | Lint / format (ruff) |
@@ -128,12 +128,12 @@ Please do not commit real credentials, `.env` files, private keys, absolute home
 
 We keep Super Mini images out of git and put **USB** images on GitHub Releases with checksums.
 
-v0.2.3 ships two USB files:
+v0.3.2 ships two USB files:
 
 | Asset | Flash with `write-flash 0` |
 |-------|----------------------------|
-| `esp32_s3_flipbuddy_0.2.3-ota.bin` | Yes. USB image. Prefer this. |
-| `esp32_s3_flipbuddy_0.2.3.bin` | Yes. Factory USB image. |
+| `esp32_s3_flipbuddy_0.3.2-ota.bin` | Yes. USB image. Prefer this. |
+| `esp32_s3_flipbuddy_0.3.2.bin` | Yes. Factory USB image. |
 
 Do **not** attach `*-ota-app.bin`, and do not USB-flash it. It is not a bootable USB image.
 
@@ -147,25 +147,25 @@ Do **not** attach `*-ota-app.bin`, and do not USB-flash it. It is not a bootable
 
    ```bash
    just release-assets
-   # or: just release-assets build/esp32_s3_flipbuddy_0.2.3-ota.bin v0.2.3
+   # or: just release-assets build/esp32_s3_flipbuddy_0.3.2-ota.bin v0.3.2
    ```
 
-4. Tag that commit (`mise run release-tag -- v0.2.3` or `git tag -a v0.2.3`) and push the tag when you mean to publish.
+4. Tag that commit (`mise run release-tag -- v0.3.2` or `git tag -a v0.3.2`) and push the tag when you mean to publish.
 
-5. Create the GitHub Release (`just release-publish` or `gh release create`) and attach the two USB `.bin` files plus checksums. Notes body: [docs/RELEASE_NOTES_v0.2.3.md](./docs/RELEASE_NOTES_v0.2.3.md).
+5. Create the GitHub Release (`gh release create`) and attach the two USB `.bin` files plus checksums. Notes body: [docs/RELEASE_NOTES_v0.3.2.md](./docs/RELEASE_NOTES_v0.3.2.md). `just release-publish` still hashes the 0.2.3 filenames unless you pass the 0.3.2 files.
 
-6. If the README still names an old image, update it. **v0.1.x** tags do not work with Production claim pairing. Use `just flash-firmware` on the 0.2.3 USB image.
+6. If the README still names an old image, update it. **v0.1.x** tags do not work with Production claim pairing. Use `just flash-firmware` on the 0.3.2 USB image.
 
 Never `git add` the `.bin`. Partition CSV for the dual-OTA table: [partitions/partitions-4MiB-ota-flipbuddy.csv](./partitions/partitions-4MiB-ota-flipbuddy.csv).
 
 To update after download (does not erase flash):
 
 ```bash
-sha256sum -c esp32_s3_flipbuddy_0.2.3-ota.bin.sha256
+sha256sum -c esp32_s3_flipbuddy_0.3.2-ota.bin.sha256
 just upgrade
 ```
 
-`just flash-firmware esp32_s3_flipbuddy_0.2.3-ota.bin` erases the whole chip and clears pairing. Use that when you mean to wipe the cube.
+`just flash-firmware esp32_s3_flipbuddy_0.3.2-ota.bin` erases the whole chip and clears pairing. Use that when you mean to wipe the cube.
 
 ## Tests
 

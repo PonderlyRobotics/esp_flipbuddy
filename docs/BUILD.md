@@ -1,13 +1,13 @@
 # Build a FlipBuddy
 
-You will have a paired cube: printed shell, FlipBuddy **0.2.3** image, and an Add Device claim. The short path is on the [README](../README.md). This page is the rest: which image, the commands without `just`, other boards, and the parts.
+You will have a paired cube: printed shell, FlipBuddy **0.3.2** image, and an Add Device claim. The short path is on the [README](../README.md). This page is the rest: which image, the commands without `just`, other boards, and the parts.
 
 The [assembly PDF](../FlipBuddy%20Assembly%20guide.pdf) is the mechanical guide. If that PDF only mentions stock MicroPython, use the frozen Release image on a Super Mini.
 
 ## Contents
 
 - [Which firmware (frozen vs stock)](#which-firmware-frozen-vs-stock)
-- [Fast track (v0.2.3)](#fast-track-v023)
+- [Fast track (v0.3.2)](#fast-track-v032)
 - [Pair from the cube Wi-Fi](#pair-from-the-cube-wi-fi)
 - [DIY path](#diy-path)
 - [Serial port and board](#serial-port-and-board-justfile)
@@ -27,44 +27,44 @@ On an ESP32-S3 Super Mini, use the **FlipBuddy frozen image** from GitHub Releas
 | Helpers | SoftAP, pairing, HTTP, NVS already frozen | Everything copied to LittleFS |
 | Bug fixes / security | Next USB image on GitHub Releases, then `just upgrade` | You rebuild or re-upload sources yourself |
 
-This image does not download firmware. Download the USB image from GitHub Releases. `just upgrade` writes `esp32_s3_flipbuddy_0.2.3-ota.bin` and leaves the SoftAP password, house Wi-Fi, and pairing claim on the cube. It does not erase flash. It then copies `main.py`, `settings.py`, and `off_check.py` and resets. `just flash-firmware` erases the whole chip and clears pairing. Factory `esp32_s3_flipbuddy_0.2.3.bin` is the other USB image (recovery). Prefer `*-ota.bin`. **v0.1.5** is the old factory table, and it will not complete Production claim pairing.
+This image does not download firmware. Download the USB image from GitHub Releases. `just upgrade` writes `esp32_s3_flipbuddy_0.3.2-ota.bin` and leaves the SoftAP password, house Wi-Fi, and pairing claim on the cube. It does not erase flash. It then copies `main.py`, `settings.py`, and `off_check.py` and resets. `just flash-firmware` erases the whole chip and clears pairing. Factory `esp32_s3_flipbuddy_0.3.2.bin` is the other USB image (recovery). Prefer `*-ota.bin`. **v0.1.5** is the old factory table, and it will not complete Production claim pairing.
 
 Do not USB-flash a file named `*-ota-app.bin`. It is not a bootable USB image. GitHub Releases ship the USB images (`*-ota.bin` and the factory `.bin`).
 
-## Fast track (v0.2.3)
+## Fast track (v0.3.2)
 
 Helpers (including SoftAP, pairing, and the pause check-back) are frozen into the image. You place `main.py`, `settings.py`, `off_check.py`, and a host SoftAP password on the filesystem so you can tweak the entrypoint, the pin overlay, and the pause check without rebuilding MicroPython. `credentials.json` is recovery (`just put-credentials`), not part of `just fast-track`. **v0.1.x** frozen images are not a supported path to Production claim pairing.
 
 | | |
 |--|--|
-| Image | GitHub **Releases**: **`esp32_s3_flipbuddy_0.2.3-ota.bin`** (USB image). Factory `esp32_s3_flipbuddy_0.2.3.bin` is recovery only. |
+| Image | GitHub **Releases**: **`esp32_s3_flipbuddy_0.3.2-ota.bin`** (USB image). Factory `esp32_s3_flipbuddy_0.3.2.bin` is recovery only. |
 | Checksum | Matching `.bin.sha256` or `SHA256SUMS` on the same release |
-| Runtime | MicroPython 1.28 |
+| Runtime | MicroPython 1.29, ESP-IDF 5.5.2 |
 | Board | ESP32-S3 Super Mini class with battery charger (4 MB flash) |
 
 The Release fast-track image is ESP32-S3 only. Other chips need the [DIY path](#diy-path). Commands below use `/dev/ttyACM0` and `esp32s3`. Change them if you are not using `just`. See [Serial port and board](#serial-port-and-board-justfile).
 
 ### 1. Download, verify, flash
 
-On GitHub: **Releases** → **v0.2.3**. Download `esp32_s3_flipbuddy_0.2.3-ota.bin` and its checksum. That is the USB image. A first flash erases the chip. A later update is `just upgrade` (it does not erase flash).
+On GitHub: **Releases** → **v0.3.2**. Download `esp32_s3_flipbuddy_0.3.2-ota.bin` and its checksum. That is the USB image. A first flash erases the chip. A later update is `just upgrade` (it does not erase flash).
 
 ```bash
-sha256sum -c esp32_s3_flipbuddy_0.2.3-ota.bin.sha256
+sha256sum -c esp32_s3_flipbuddy_0.3.2-ota.bin.sha256
 
 esptool --chip esp32s3 --port /dev/ttyACM0 erase-flash
-esptool --chip esp32s3 --port /dev/ttyACM0 --baud 460800 write-flash 0 esp32_s3_flipbuddy_0.2.3-ota.bin
+esptool --chip esp32s3 --port /dev/ttyACM0 --baud 460800 write-flash 0 esp32_s3_flipbuddy_0.3.2-ota.bin
 ```
 
 Same with `just` (looks in the current directory, then `build/`):
 
 ```bash
-just flash-firmware esp32_s3_flipbuddy_0.2.3-ota.bin
+just flash-firmware esp32_s3_flipbuddy_0.3.2-ota.bin
 ```
 
 Factory / recovery:
 
 ```bash
-just flash-firmware esp32_s3_flipbuddy_0.2.3.bin
+just flash-firmware esp32_s3_flipbuddy_0.3.2.bin
 ```
 
 `just flash-firmware` erases the whole chip and clears pairing (token, house Wi-Fi, SoftAP password). Pair again after that. `just upgrade` writes the USB image and leaves the SoftAP password, house Wi-Fi, and pairing claim on the cube. It does not erase flash. It then copies `main.py`, `settings.py`, and `off_check.py` and resets. **v0.1.5** needs `just flash-firmware`. It does not keep pairing on this image.
@@ -129,7 +129,7 @@ JSON from the device page is recovery: `just put-credentials`. `just fast-track`
 
 For other boards, stock MicroPython, or editing modules on the filesystem. Super Mini users who only want a working cube should stay on [fast track](#fast-track-v023). Stock does not download firmware. Apply a new image with USB (`just flash-firmware` or `just diy`).
 
-Get a MicroPython build for your chip and flash size from [micropython.org](https://micropython.org/download/) (**1.28** matches the published Release image; 1.27+ usually works on the DIY path). Adjust `justfile` chip, port, and flash size as needed.
+Get a MicroPython build for your chip and flash size from [micropython.org](https://micropython.org/download/) (**1.29** matches the published Release image; 1.27+ usually works on the DIY path). Adjust `justfile` chip, port, and flash size as needed.
 
 ```bash
 esptool --chip esp32s3 --port /dev/ttyACM0 erase-flash

@@ -15,7 +15,7 @@ If your cube is already on 0.3.1 or 0.2.x, `just upgrade` writes the new image a
 - **I2C stretch budget is 50 ms.** The new IDF I2C driver otherwise stops the clock after about 2 ms.
 - **A self-wake is one blink.** The face is not held solid before that blink. A hand pickup still shows the solid preview.
 - **A snooze during that pickup goes dark.** The color map does not finish. With tracking off, the red flashes follow the face you turn to, then the cube waits until that face is still.
-- **Pass the file name.** `just upgrade esp32_s3_flipbuddy_0.3.2-ota.bin`. A bare `just upgrade` still looks for the published 0.2.3 name.
+- **`just upgrade` with no file name** writes `esp32_s3_flipbuddy_0.3.2-ota.bin`.
 
 ## Upgrade
 

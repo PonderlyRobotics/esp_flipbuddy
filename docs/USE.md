@@ -69,7 +69,7 @@ Yellow stays on after the portal LED self-test as well, so you can still see tha
 
 When the **SoftAP cutout** is up (`back_cutout`, opposite the USB-C **port**; SoftAP is **on by default**), the cube soft-resets into a short **SoftAP** session so you can check status and fix Wi-Fi without `mpremote`. The USB-C port cutout (`front_cutout`) is stop, not SoftAP.
 
-Full SoftAP needs the portal modules on the device: a FlipBuddy **frozen** Release (**0.2.3**), or DIY / `just diy`. Fast track only pushes `main.py` + `settings.py` + `off_check.py` + SoftAP password on top of the frozen set (`credentials.json` is recovery, not fast-track). Risks (WPA2 join password, cleartext HTTP after join, PIN): [SECURITY.md](../SECURITY.md).
+Full SoftAP needs the portal modules on the device: a FlipBuddy **frozen** Release (**0.3.2**), or DIY / `just diy`. Fast track only pushes `main.py` + `settings.py` + `off_check.py` + SoftAP password on top of the frozen set (`credentials.json` is recovery, not fast-track). Risks (WPA2 join password, cleartext HTTP after join, PIN): [SECURITY.md](../SECURITY.md).
 
 | | |
 |--|--|
@@ -125,7 +125,7 @@ You can find `device_id` in the downloaded `credentials.json` or on the flipbudd
 
 ## Firmware updates
 
-This image does not download firmware. Get the USB image from a GitHub Release: `esp32_s3_flipbuddy_0.2.3-ota.bin` and its `.sha256`.
+This image does not download firmware. Get the USB image from a GitHub Release: `esp32_s3_flipbuddy_0.3.2-ota.bin` and its `.sha256`.
 
 `just upgrade` writes that USB image. It leaves the SoftAP password, house Wi-Fi, and pairing claim on the cube. It does not erase flash. It then copies `main.py`, `settings.py`, and `off_check.py` and resets.
 
@@ -134,11 +134,11 @@ This image does not download firmware. Get the USB image from a GitHub Release: 
 Do not USB-flash a file named `*-ota-app.bin`. It is not a bootable USB image.
 
 ```bash
-sha256sum -c esp32_s3_flipbuddy_0.2.3-ota.bin.sha256
+sha256sum -c esp32_s3_flipbuddy_0.3.2-ota.bin.sha256
 just upgrade
 ```
 
-A cube already on **0.2.3** stays as it is until you run `just upgrade`. Tags **v0.1.0** through **v0.1.5** need `just flash-firmware` of the USB image, then pair again. Stock MicroPython does not download firmware either. Apply a new image with USB (`just flash-firmware` or `just diy`).
+A cube already on **0.3.2** stays as it is until you run `just upgrade`. Tags **v0.1.0** through **v0.1.5** need `just flash-firmware` of the USB image, then pair again. Stock MicroPython does not download firmware either. Apply a new image with USB (`just flash-firmware` or `just diy`).
 
 ## Battery (rough)
 
@@ -186,7 +186,7 @@ Do not USB-flash it. It is not a bootable USB image. Download `*-ota.bin` from t
 Not on a Super Mini if you can avoid it. Use the FlipBuddy frozen Release ([why](./BUILD.md#which-firmware-frozen-vs-stock)): faster boot, pairing helpers already in the image, and a USB image you can check and write with `just upgrade`. Stock is for other boards or for people who want every `.py` on the filesystem.
 
 **I still have a v0.1.0–v0.1.5 cube.**
-Those tags do not work with Production claim pairing. Run `just flash-firmware` on **`esp32_s3_flipbuddy_0.2.3-ota.bin`** (that erases the chip and clears pairing), then `just fast-track` and Add Device. Steps: [Build a FlipBuddy](./BUILD.md).
+Those tags do not work with Production claim pairing. Run `just flash-firmware` on **`esp32_s3_flipbuddy_0.3.2-ota.bin`** (that erases the chip and clears pairing), then `just fast-track` and Add Device. Steps: [Build a FlipBuddy](./BUILD.md).
 
 **I saved Wi-Fi on SoftAP but the cube is still offline.**
 On the phone, leave the **`FlipBuddy`** network and rejoin **home** Wi-Fi. Flip the cube off the SoftAP cutout (or tap **Reset device**). Confirm the SSID and password and, for hidden networks, the Hidden checkbox. Profile name defaults to `default` on the portal. Either name is fine. The firmware tries the configured profiles.

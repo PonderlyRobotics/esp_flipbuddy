@@ -3,8 +3,8 @@
 [![CI](https://img.shields.io/badge/CI-GitHub%20Actions-2088FF?logo=githubactions&logoColor=white)](./.github/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Hardware: CC BY--NC--SA 4.0](https://img.shields.io/badge/Hardware-CC%20BY--NC--SA%204.0-lightgrey.svg)](./LICENSE-HARDWARE)
-[![Release](https://img.shields.io/badge/release-v0.2.3-blue.svg)](./docs/CHANGELOG.md)
-[![MicroPython](https://img.shields.io/badge/MicroPython-1.28-2B2728.svg)](https://micropython.org/)
+[![Release](https://img.shields.io/badge/release-v0.3.2-blue.svg)](./docs/CHANGELOG.md)
+[![MicroPython](https://img.shields.io/badge/MicroPython-1.29-2B2728.svg)](https://micropython.org/)
 
 Phone timers failed me because I forgot start/stop, so the hardware is deliberately dumb: face up = activity, flip when you switch, stop face when done.
 
@@ -12,7 +12,7 @@ I built it so the hours would get written down. Two weeks of actually using it s
 
 The cube logs each flip. LEDs use the colors you set in the free app at [flipbuddy.app](https://flipbuddy.app). [Hackaday wrote about it](https://hackaday.com/2026/08/07/flipbuddy-is-borg-you-will-be-assimilated/).
 
-This repository is the open DIY build. The image on GitHub Releases is firmware **0.2.3** (MicroPython **1.28**). This source tree is **0.3.2** (MicroPython **1.29**, ESP-IDF **5.5.2**) and is not that download yet. I publish it under **Ponderly Robotics** when evenings allow. Treat it as a hobby project, not a product with phone support.
+This repository is the open DIY build. Firmware **0.3.2** (MicroPython **1.29**, ESP-IDF **5.5.2**) is the image I flash and test. I publish it under **Ponderly Robotics** when evenings allow. Treat it as a hobby project, not a product with phone support.
 
 <p align="center">
   <img src="docs/media/hero-desk.png" alt="FlipBuddy cube with activity LED lit" width="220" />
@@ -22,12 +22,12 @@ This repository is the open DIY build. The image on GitHub Releases is firmware 
 
 Print and wire the cube first ([assembly PDF](./FlipBuddy%20Assembly%20guide.pdf), files in [stl/](./stl/)). Then, on an ESP32-S3 Super Mini:
 
-1. On GitHub, open **Releases** → **v0.2.3**. Download `esp32_s3_flipbuddy_0.2.3-ota.bin` and its `.sha256`.
+1. On GitHub, open **Releases** → **v0.3.2**. Download `esp32_s3_flipbuddy_0.3.2-ota.bin` and its `.sha256`.
 2. Check the file, then flash. `just flash-firmware` erases the chip and clears pairing. `just upgrade` does not. Pair again after `just flash-firmware`.
 
     ```bash
-    sha256sum -c esp32_s3_flipbuddy_0.2.3-ota.bin.sha256
-    just flash-firmware esp32_s3_flipbuddy_0.2.3-ota.bin
+    sha256sum -c esp32_s3_flipbuddy_0.3.2-ota.bin.sha256
+    just flash-firmware esp32_s3_flipbuddy_0.3.2-ota.bin
     ```
 
 3. Put the entry files and a Wi-Fi password for the cube on it. Write the password down. The screen shows `XXXX XXXX`. Type it with no space.
@@ -62,7 +62,7 @@ LED timing, the maintenance Wi-Fi, updates, and the FAQ are in [docs/USE.md](./d
 | Print, flash, pair, or use another board | [docs/BUILD.md](./docs/BUILD.md) |
 | Day to day, LEDs, maintenance Wi-Fi, updates, FAQ | [docs/USE.md](./docs/USE.md) |
 | Change the code | [CONTRIBUTING.md](./CONTRIBUTING.md) |
-| What this image changed | [docs/RELEASE_NOTES_v0.2.3.md](./docs/RELEASE_NOTES_v0.2.3.md) |
+| What this image changed | [docs/RELEASE_NOTES_v0.3.2.md](./docs/RELEASE_NOTES_v0.3.2.md) |
 
 ## Limits
 
@@ -82,7 +82,7 @@ Copyright 2025–2026 Ponderly Robotics. Ask before you use the enclosure design
 
 - App: https://flipbuddy.app
 - Hackaday: https://hackaday.com/2026/08/07/flipbuddy-is-borg-you-will-be-assimilated/
-- Firmware: GitHub Releases (`esp32_s3_flipbuddy_0.2.3-ota.bin`, factory `.bin`, checksums)
+- Firmware: GitHub Releases (`esp32_s3_flipbuddy_0.3.2-ota.bin`, factory `.bin`, checksums)
 - [docs/BUILD.md](./docs/BUILD.md), [docs/USE.md](./docs/USE.md)
 - [CONTRIBUTING.md](./CONTRIBUTING.md), [SECURITY.md](./SECURITY.md)
 - [docs/CHANGELOG.md](./docs/CHANGELOG.md), [docs/NOTICE](./docs/NOTICE)
